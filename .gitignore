@@ -1,0 +1,9 @@
+/AGENT.md
+/lawnchair/
+/.gradle/
+__pycache__/
+*.apk
+*.jks
+*.keystore
+keystore.properties
+local.properties
