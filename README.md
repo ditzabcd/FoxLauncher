@@ -4,7 +4,7 @@ Proyek launcher HOME mandiri untuk XOS 16 di Infinix X6886. Tahap awal menguji
 [Lawnchair 16-dev](https://github.com/LawnchairLauncher/lawnchair/tree/1ca9f981d8a37955118801e244d944262ae44274)
 tanpa mengubah kode aplikasi. APK masih bernama **Lawnchair (Debug)** dengan
 paket `app.lawnchair.debug`. Branding Foxlauncher, tema dan mode klasik menyusul
-setelah validasi dasar.
+setelah validasi dasar. Lihat [audit upstream dan strategi rebase](REBASE_NOTES.md).
 
 ## Cek lokal tanpa internet
 
@@ -24,7 +24,8 @@ validasi APK asli berjalan di GitHub Actions.
 1. Buka [Actions → Foxlauncher - Lawnchair debug](https://github.com/ditzabcd/FoxLauncher/actions/workflows/build.yml).
 2. Pilih **Run workflow** pada `main`. Push dan pull request tidak memicu build.
 3. Setelah sukses, buka **Artifacts → Foxlauncher-upstream-debug-…** untuk APK
-   dan checksum `.sha256`. Artefak tersimpan tujuh hari.
+   debug, checksum `.sha256` dan lisensi upstream. Artefak serta log CI terlihat
+   publik. Masa simpan artefak tujuh hari.
 
 Runner mengambil sumber dan submodule SystemUI sesuai commit di
 [workflow](.github/workflows/build.yml). Gradle Wrapper upstream dan Android

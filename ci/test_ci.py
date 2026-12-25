@@ -30,7 +30,13 @@ class Preflight(unittest.TestCase):
         self.assertEqual(build['working-directory'], source['path'])
         self.assertIn(':assembleLawnWithQuickstepGithubDebug', build['run'].split())
         self.assertIn('--no-scan', build['run'].split())
-        self.assertEqual(steps[-1]['with']['if-no-files-found'], 'error')
+        upload = steps[-1]['with']
+        self.assertEqual(upload['if-no-files-found'], 'error')
+        self.assertEqual(set(upload['path'].splitlines()), {
+            'lawnchair/build/outputs/apk/**/*.apk',
+            'lawnchair/build/outputs/apk/**/*.apk.sha256',
+            'lawnchair/LICENSE.txt',
+        })
 
     def test_home_filter(self):
         xml = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android"

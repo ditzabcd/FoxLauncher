@@ -50,6 +50,7 @@ jobs:
           path: |
             lawnchair/build/outputs/apk/**/*.apk
             lawnchair/build/outputs/apk/**/*.apk.sha256
+            lawnchair/LICENSE.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
