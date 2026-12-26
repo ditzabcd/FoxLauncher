@@ -1,0 +1,4 @@
+<resources>
+    <string name="fox_add_missing">Add missing app icons</string>
+    <string name="fox_add_missing_confirm">Add visible personal apps to free spaces on Home? This also brings back icons you removed.</string>
+</resources>

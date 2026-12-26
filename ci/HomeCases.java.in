@@ -1,0 +1,47 @@
+import java.util.*;
+
+// Exercise the actual model loop with a personal profile, a second profile and a folder.
+class HomeCases {
+    static final int ITEM_TYPE_APPLICATION = 0, FLAG_NOT_PINNABLE = 8192;
+    static Integer myUserHandle() { return 0; }
+    record ComponentName(String name) {}
+    record Pair<A, B>(A first, B second) {}
+    static class ItemInfo {
+        int itemType, user;
+        ComponentName componentName;
+        ComponentName getTargetComponent() { return componentName; }
+    }
+    static class AppInfo extends ItemInfo {
+        int runtimeStatusFlags;
+        AppInfo(String name, int profile) { componentName = new ComponentName(name); user = profile; }
+        boolean isDisabled() { return componentName.name().equals("disabled"); }
+        boolean isArchived() { return componentName.name().equals("archived"); }
+        boolean isAppStartable() { return !componentName.name().equals("installing"); }
+        String toComponentKey() { return componentName.name() + "#" + user; }
+    }
+    final List<ItemInfo> itemsIdMap = new ArrayList<>();
+    final List<AppInfo> data = new ArrayList<>();
+
+    List<Pair<ItemInfo, Object>> collect(HomeCases data, HomeCases apps) {
+        var hidden = Set.of("hidden#0");
+// SELECT_ICONS
+        return missing;
+    }
+
+    public static void main(String[] args) {
+        var model = new HomeCases();
+        var visible = new AppInfo("visible", 0);
+        var blocked = new AppInfo("blocked", 0);
+        blocked.runtimeStatusFlags = FLAG_NOT_PINNABLE;
+        var action = new AppInfo("visible", 0);
+        action.itemType = 6;
+        model.itemsIdMap.addAll(List.of(new AppInfo("folder", 0), new AppInfo("visible", 1), action));
+        model.data.addAll(List.of(new AppInfo("folder", 0), new AppInfo("work", 1),
+                new AppInfo("disabled", 0), new AppInfo("archived", 0), new AppInfo("hidden", 0),
+                new AppInfo("installing", 0), blocked, visible, new AppInfo("visible", 0)));
+        var icons = model.collect(model, model);
+        assert icons.size() == 1 && icons.get(0).first() == visible;
+        model.itemsIdMap.add(visible);
+        assert model.collect(model, model).isEmpty();
+    }
+}

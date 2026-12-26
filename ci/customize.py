@@ -186,6 +186,94 @@ def defaults():
              (FOX / 'Theme.kt.inc').read_text().rstrip()))
 
 
+def classic_home():
+    model = ROOT / 'src/com/android/launcher3/model'
+    add(FOX / 'ClassicHome.java', model / 'ClassicHome.java')
+    # A reset during grid migration also sets EMPTY_DATABASE_CREATED. Only arm on first open.
+    change(model / 'ModelDbController.java',
+           ('    private LauncherPrefs mPrefs;', '''    private LauncherPrefs mPrefs;
+    private String mNewHomeDb;
+
+    boolean takeNewHome(String dbName) {
+        boolean fresh = dbName != null && dbName.equals(mNewHomeDb);
+        mNewHomeDb = null;
+        return fresh;
+    }'''),
+           ('            Consumer<ModelDbController> restoreTask = RestoreDbTask.createRestoreTask(mContext);',
+            '''            boolean firstOpen = !(mContext instanceof SandboxContext)
+                    && !(mContext instanceof PreviewContext) && mPrefs.get(DB_FILE).isEmpty()
+                    && !RestoreDbTask.isPending(mContext)
+                    && !mPrefs.get(LauncherPrefs.IS_FIRST_LOAD_AFTER_RESTORE)
+                    && java.util.Arrays.stream(mContext.databaseList()).noneMatch(name ->
+                            name.startsWith("launcher.") || name.startsWith("launcher_")
+                            || name.equals(app.lawnchair.backup.LawnchairBackup.RESTORED_DB_FILE_NAME));
+            Consumer<ModelDbController> restoreTask = RestoreDbTask.createRestoreTask(mContext);'''),
+           ('            restoreTask.accept(this);', '''            restoreTask.accept(this);
+            if (firstOpen && mPrefs.get(getEmptyDbCreatedKey())) {
+                mNewHomeDb = dbFile;
+            }'''))
+    # The model rejects update tasks until LoaderTransaction.close() has cleared mLoaderTask.
+    change(model / 'LoaderTask.java',
+           ('        try (LauncherModel.LoaderTransaction transaction = mModel.beginLoader(this)) {',
+            '''        boolean loadedHome = false;
+        try (LauncherModel.LoaderTransaction transaction = mModel.beginLoader(this)) {'''),
+           ('            transaction.commit();', '''            transaction.commit();
+            loadedHome = !mIsRestoreFromBackup && !mIsSafeModeEnabled
+                    && mUserManager.isUserUnlocked() && mParams.getLoadNonWorkspaceItems()
+                    && mParams.getSanitizeData()
+                    && mParams.getWorkspaceSelection().isEmpty() && Objects.equals(mIDP.dbFile, mDbName);'''),
+           ('        TraceHelper.INSTANCE.endSection();', '''        TraceHelper.INSTANCE.endSection();
+        if (loadedHome && mModel.isModelLoaded()
+                && mModel.getModelDbController().takeNewHome(mDbName)) {
+            mModel.enqueueModelUpdateTask(new ClassicHome());
+        }'''))
+    change(model / 'AddWorkspaceItemsTask.java',
+           ('    private final WorkspaceItemSpaceFinder mItemSpaceFinder;',
+            '''    private final WorkspaceItemSpaceFinder mItemSpaceFinder;
+    private final boolean mIncludeSystemApps;'''),
+           ('        mItemList = itemList;', '''        this(itemList, itemSpaceFinder, false);
+    }
+
+    AddWorkspaceItemsTask(List<Pair<ItemInfo, Object>> itemList,
+            WorkspaceItemSpaceFinder itemSpaceFinder, boolean includeSystemApps) {
+        mIncludeSystemApps = includeSystemApps;
+        mItemList = itemList;'''),
+           ('if (new ApplicationInfoWrapper(context,', 'if (!mIncludeSystemApps && new ApplicationInfoWrapper(context,'),
+           ('                FileLog.d(LOG, "Adding item info to workspace: " + itemInfo);',
+            '''                if (!mIncludeSystemApps) {
+                    FileLog.d(LOG, "Adding item info to workspace: " + itemInfo);
+                }'''))
+    change(model / 'WorkspaceItemSpaceFinder.java',
+           ('            screenId = mModel.getModelDbController().getNewScreenId();',
+            '''            screenId = mModel.getModelDbController().getNewScreenId();
+            // Pages allocated in this batch are not in the database yet.
+            while (workspaceScreens.contains(screenId)) screenId++;'''))
+    change(SRC / 'ui/preferences/destinations/HomeScreenPreferences.kt',
+           ('import app.lawnchair.ui.preferences.components.HomeLayoutSettings\n', ''),
+           ('''        val showDeckLayout = prefs2.showDeckLayout.getAdapter().state.value
+
+        if (showDeckLayout) {
+            HomeLayoutSettings()
+        }
+''', ''),
+           ('            val addIconToHomeAdapter = prefs.addIconToHome.getAdapter()',
+            '''            val model = LawnchairApp.launcher?.model
+            if (!lockHomeScreenAdapter.state.value && model != null && model.isModelLoaded()) {
+                ClickablePreference(
+                    label = stringResource(R.string.fox_add_missing),
+                    confirmationText = stringResource(R.string.fox_add_missing_confirm),
+                    onClick = { model.enqueueModelUpdateTask(com.android.launcher3.model.ClassicHome()) },
+                )
+            }
+            val addIconToHomeAdapter = prefs.addIconToHome.getAdapter()'''))
+
+
+def home_test_source():
+    code = (FOX / 'ClassicHome.java').read_text()
+    loop = code[code.index('        Set<ComponentName> placed'):code.index('        if (missing.isEmpty())')]
+    return Path('ci/HomeCases.java.in').read_text().replace('// SELECT_ICONS', loop)
+
+
 def check_gestures():
     # Keep upstream's dispatch, cancellation and policy checks together when rebasing.
     handler = ROOT / 'quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java'
@@ -222,9 +310,13 @@ if __name__ == '__main__':
     quickstep()
     secondary_home()
     defaults()
+    classic_home()
     check_gestures()
     with tempfile.TemporaryDirectory() as directory:
         test = Path(directory) / 'GestureCases.java'
         handler = ROOT / 'quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java'
         test.write_text(gesture_test_source(handler.read_text()))
         subprocess.run(['java', '-ea', test], check=True)
+        home = Path(directory) / 'HomeCases.java'
+        home.write_text(home_test_source())
+        subprocess.run(['java', '-ea', home], check=True)

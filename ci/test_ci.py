@@ -148,6 +148,57 @@ class Preflight(unittest.TestCase):
             self.assertEqual((customize.APP / 'res/layout/fox_secondary_search.xml').read_bytes(), layout.read_bytes())
             self.assertIn('inflate(R.layout.fox_secondary_search, this, false)', view.read_text())
 
+    def test_classic_home(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)), \
+                patch.object(customize, 'SRC', Path(tmp) / 'src'):
+            model = customize.ROOT / 'src/com/android/launcher3/model'
+            model.mkdir(parents=True)
+            db, loader, task, finder = [model / (name + '.java') for name in
+                                        ('ModelDbController', 'LoaderTask', 'AddWorkspaceItemsTask', 'WorkspaceItemSpaceFinder')]
+            db.write_text('''    private LauncherPrefs mPrefs;
+            Consumer<ModelDbController> restoreTask = RestoreDbTask.createRestoreTask(mContext);
+            restoreTask.accept(this);''')
+            loader.write_text('''        try (LauncherModel.LoaderTransaction transaction = mModel.beginLoader(this)) {
+            transaction.commit();
+            mIsRestoreFromBackup = false;
+        }
+        TraceHelper.INSTANCE.endSection();''')
+            task.write_text('''    private final WorkspaceItemSpaceFinder mItemSpaceFinder;
+        mItemList = itemList;
+        if (new ApplicationInfoWrapper(context,
+                FileLog.d(LOG, "Adding item info to workspace: " + itemInfo);''')
+            finder.write_text('''            screenId = mModel.getModelDbController().getNewScreenId();
+            workspaceScreens.add(screenId);''')
+            settings = customize.SRC / 'ui/preferences/destinations/HomeScreenPreferences.kt'
+            settings.parent.mkdir(parents=True)
+            settings.write_text('''import app.lawnchair.ui.preferences.components.HomeLayoutSettings
+        val showDeckLayout = prefs2.showDeckLayout.getAdapter().state.value
+
+        if (showDeckLayout) {
+            HomeLayoutSettings()
+        }
+            val addIconToHomeAdapter = prefs.addIconToHome.getAdapter()''')
+            customize.classic_home()
+            self.assertIn('!RestoreDbTask.isPending', db.read_text())
+            self.assertIn('RESTORED_DB_FILE_NAME', db.read_text())
+            self.assertIn('mNewHomeDb = null;', db.read_text())
+            text = loader.read_text()
+            order = [text.index(s) for s in ('transaction.commit()', '!mIsRestoreFromBackup',
+                     'mIsRestoreFromBackup = false', 'endSection()', 'takeNewHome', 'enqueueModelUpdateTask')]
+            self.assertEqual(order, sorted(order))
+            self.assertIn('this(itemList, itemSpaceFinder, false)', task.read_text())
+            self.assertIn('!mIncludeSystemApps && new ApplicationInfoWrapper', task.read_text())
+            self.assertLess(finder.read_text().index('while (workspaceScreens.contains'),
+                            finder.read_text().index('workspaceScreens.add'))
+            self.assertNotIn('HomeLayoutSettings', settings.read_text())
+            self.assertIn('confirmationText = ', settings.read_text())
+            for folder in ('values', 'values-in'):
+                strings = ET.parse(f'fox/res/{folder}/fox_home.xml').findall('string')
+                self.assertEqual({s.get('name') for s in strings}, {'fox_add_missing', 'fox_add_missing_confirm'})
+            harness = customize.home_test_source()
+            self.assertIn('!placed.add(app.componentName)', harness)
+            self.assertNotIn('new AddWorkspaceItemsTask', harness)
+
     def test_system_gesture_paths(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)), \
                 patch.object(customize, 'SRC', Path(tmp) / 'src'):

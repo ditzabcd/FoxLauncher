@@ -1,0 +1,4 @@
+<resources>
+    <string name="fox_add_missing">Tambahkan ikon yang belum ada</string>
+    <string name="fox_add_missing_confirm">Tambahkan aplikasi pribadi yang tidak disembunyikan ke ruang kosong di Home? Ikon yang pernah kamu hapus juga akan kembali.</string>
+</resources>
