@@ -23,6 +23,13 @@ def change(path, *pairs):
     path.write_text(text)
 
 
+def section(path, start, end, replacement):
+    text = path.read_text()
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
+        raise ValueError(f'{path}: review section {start!r} to {end!r}')
+    change(path, (text[text.index(start):text.index(end)], replacement))
+
+
 def add(source, target):
     if target.exists():
         raise FileExistsError(target)
@@ -274,6 +281,148 @@ def home_test_source():
     return Path('ci/HomeCases.java.in').read_text().replace('// SELECT_ICONS', loop)
 
 
+def workspace_swipes():
+    # Both local vertical actions and the default shade use this workspace hit test.
+    change(ROOT / 'src/com/android/launcher3/Workspace.java',
+           ('child instanceof BubbleTextView || child instanceof FolderIcon)\n'
+            '                    || child.getVisibility() != VISIBLE',
+            'child instanceof BubbleTextView || child instanceof FolderIcon\n'
+            '                    || child instanceof AppWidgetHostView)\n'
+            '                    || child.getVisibility() != VISIBLE'),
+           ('        View touchedIcon = findIconAtPosition(x, y);',
+            '        View touchedIcon = findIconAtPosition(x, y);\n'
+            '        if (vertical && touchedIcon instanceof AppWidgetHostView) return true;'))
+    shade = ROOT / 'quickstep/src/com/android/launcher3/uioverrides/touchcontrollers/StatusBarTouchController.java'
+    change(shade, ('    private boolean canInterceptTouch(MotionEvent ev) {',
+                   '''    private boolean canInterceptTouch(MotionEvent ev) {
+        if ((ev.getEdgeFlags() & Utilities.EDGE_NAV_BAR) != 0) return false;
+        if (mLauncher instanceof Launcher home && home.getHotseat() != null
+                && home.getHotseat().isTouchOnIconWithSwipeGesture(ev.getX(), ev.getY(), true)) {
+            return false;
+        }'''))
+    local = SRC / 'gestures/VerticalSwipeTouchController.kt'
+    change(local, ('it != prefs.swipeUpGestureHandler.defaultValue && it !is GestureHandlerConfig.OpenAppDrawer',
+                   'it !is GestureHandlerConfig.NoOp'))
+    section(local, '    private var currentMillis', '    // LC: a touch',
+            '''    private var released = false
+    private var dragY = 0f
+    private var maxPointerCount = 0
+
+''')
+    section(local, '        } else if (downOnPagedDock', '        onControllerTouchEvent(ev)',
+            '''        } else if (!noIntercept && ev.actionMasked == MotionEvent.ACTION_MOVE) {
+            val dx = ev.x - downX
+            val dy = ev.y - downY
+            noIntercept = if (downOnPagedDock) {
+                HorizontalSwipeFilter.isHorizontalSwipe(dx, dy, touchSlop / 2f)
+            } else {
+                dx.absoluteValue >= touchSlop && dx.absoluteValue >= dy.absoluteValue
+            }
+        }
+        if (noIntercept) return false
+        detector.setDetectableScrollConditions(getSwipeDirection(maxOf(maxPointerCount, ev.pointerCount)), false)
+''')
+    section(local, '        // We don\'t need to check', '        return detector.onTouchEvent(ev)',
+            '''        maxPointerCount = maxOf(maxPointerCount, ev.pointerCount)
+        // BaseSwipeDetector also invokes onDragEnd for ACTION_CANCEL.
+        released = ev.actionMasked == MotionEvent.ACTION_UP
+''')
+    section(local, '    override fun onDragStart', '    private fun getSwipeDirection',
+            '''    override fun onDragStart(start: Boolean) {
+        dragY = 0f
+    }
+
+    override fun onDrag(displacement: PointF, motionEvent: MotionEvent): Boolean {
+        dragY = displacement.y
+        return true
+    }
+
+    override fun onDragEnd(velocity: PointF) {
+        val pointers = maxPointerCount
+        maxPointerCount = 0
+        detector.finishedScrolling()
+        if (!released || velocity.y.absoluteValue <= TRIGGER_VELOCITY ||
+            velocity.y.absoluteValue <= velocity.x.absoluteValue || velocity.y * dragY <= 0f
+        ) return
+        val up = velocity.y < 0f
+        when {
+            pointers == 1 && up && overrideSwipeUp -> gestureController.onSwipeUp()
+            pointers == 1 && !up && overrideSwipeDown -> gestureController.onSwipeDown()
+            pointers == 2 && up && overrideTwoFingerSwipeUp -> gestureController.onTwoFingerSwipeUp()
+            pointers == 2 && !up && overrideTwoFingerSwipeDown -> gestureController.onTwoFingerSwipeDown()
+        }
+    }
+
+''')
+    section(local, '    private fun computeVelocity(', '        private const val TRIGGER_VELOCITY',
+            '    companion object {\n')
+
+
+def classic_search():
+    java = ROOT / 'src/com/android/launcher3'
+    # Keep the search state, work tab, private space and secondary display intact.
+    change(java / 'allapps/AlphabeticalAppsList.java',
+           ('            boolean addApps = true;',
+            '            boolean addApps = !(mActivityContext instanceof com.android.launcher3.Launcher);'))
+    change(java / 'touch/AbstractStateChangeTouchController.java',
+           ('''        return (isDragTowardPositive && !mIsTrackpadReverseScroll)
+                || (!isDragTowardPositive && mIsTrackpadReverseScroll);''',
+            '        return false; // Classic Home opens search through the configured gesture.'))
+    change(java / 'Launcher.java',
+           ('        DiscoveryBounce.showForHomeIfNeeded(this);\n', ''),
+           ('mAppsView.getSearchUiManager().getEditText().requestFocus();',
+            'mAppsView.getSearchUiManager().getEditText().showKeyboard();'),
+           ('        getStateManager().goToState(ALL_APPS, alreadyOnHome);',
+            '''        if (tab == ActivityAllAppsContainerView.AdapterHolder.MAIN) {
+            mAppsView.getSearchUiManager().setDirectFocus(true);
+        }
+        getStateManager().goToState(ALL_APPS, alreadyOnHome);'''))
+    label = 'R.string.gesture_handler_open_app_search'
+    for file, receiver in [('views/OptionsPopupView.java', 'launcher'),
+                           ('views/AccessibilityActionsView.java', 'l'),
+                           ('util/KeyboardShortcutsDelegate.java', 'mLauncher')]:
+        change(java / file, (f'{receiver}.getStateManager().goToState(ALL_APPS);',
+                             f'{receiver}.toggleAllApps(true);'))
+    change(java / 'util/KeyboardShortcutsDelegate.java', ('R.string.all_apps_button_label', label))
+    # Keep stored popup IDs and the old serialized drawer gesture usable after upgrades.
+    popup = SRC / 'ui/popup/LauncherOptionsPopup.kt'
+    for anchor in ('"all_apps" to OptionItem(', '"enterAllApps" to OptionItem('):
+        prefix = anchor + '\n                launcher,\n                '
+        change(popup, (prefix + 'R.string.all_apps_button_label', prefix + label))
+    change(popup, ('label = R.string.all_apps_button_label', 'label = ' + label))
+    change(SRC / 'preferences2/PreferenceManager2.kt',
+           ('defaultValue = GestureHandlerConfig.OpenAppDrawer,', 'defaultValue = GestureHandlerConfig.OpenAppSearch,'))
+    change(SRC / 'gestures/config/GestureHandlerOptions.kt',
+           ('    GestureHandlerOption.OpenAppDrawer,\n    GestureHandlerOption.OpenAppSearch,\n    GestureHandlerOption.OpenSearch,',
+            '    GestureHandlerOption.OpenAppSearch,\n    GestureHandlerOption.OpenSearch,'))
+    change(SRC / 'gestures/config/GestureHandlerConfig.kt',
+           ('Simple(R.string.gesture_handler_open_app_drawer, ::OpenAppDrawerGestureHandler)',
+            'Simple(R.string.gesture_handler_open_app_search, ::OpenAppSearchGestureHandler)'))
+    change(SRC / 'allapps/AllAppsSearchInput.kt', ('hideSearchBar = prefs2.hideAppDrawerSearchBar.firstCached()',
+                                                  'hideSearchBar = false'))
+    change(java / 'allapps/ActivityAllAppsContainerView.java',
+           ('return PreferenceCacheExtensionsKt.firstCached(pref2.getHideAppDrawerSearchBar());',
+            'return !(mActivityContext instanceof com.android.launcher3.Launcher)\n'
+            '                && PreferenceCacheExtensionsKt.firstCached(pref2.getHideAppDrawerSearchBar());'))
+    prefs = SRC / 'ui/preferences'
+    search = prefs / 'components/search/DrawerSearchPreferences.kt'
+    change(search, ('    val showDrawerSearchBar = !prefs2.hideAppDrawerSearchBar.getAdapter()\n', ''))
+    section(search, '    MainSwitchPreference(', '        PreferenceGroup(heading = stringResource(R.string.general_label))',
+            '    androidx.compose.foundation.layout.Column(modifier = modifier) {\n')
+    dashboard = prefs / 'destinations/PreferencesDashboard.kt'
+    section(dashboard, '            ExpandAndShrink(\n                visible = !deckLayout.state.value,',
+            '            PreferenceCategory(\n                label = stringResource(R.string.search_bar_label)', '')
+    change(dashboard, ('        val deckLayout = prefs2.deckLayout.getAdapter()\n', ''),
+           ('import app.lawnchair.ui.preferences.navigation.AppDrawer\n', ''))
+    change(prefs / 'destinations/HomeScreenPreferences.kt',
+           ('            val addIconToHomeAdapter = prefs.addIconToHome.getAdapter()',
+            '''            NavigationActionPreference(
+                label = stringResource(R.string.hidden_apps_label),
+                destination = app.lawnchair.ui.preferences.navigation.AppDrawerHiddenApps,
+            )
+            val addIconToHomeAdapter = prefs.addIconToHome.getAdapter()'''))
+
+
 def check_gestures():
     # Keep upstream's dispatch, cancellation and policy checks together when rebasing.
     handler = ROOT / 'quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java'
@@ -311,6 +460,8 @@ if __name__ == '__main__':
     secondary_home()
     defaults()
     classic_home()
+    workspace_swipes()
+    classic_search()
     check_gestures()
     with tempfile.TemporaryDirectory() as directory:
         test = Path(directory) / 'GestureCases.java'
