@@ -1,0 +1,24 @@
+<resources>
+    <color name="fox_background">#101113</color>
+    <color name="fox_surface">#181A1D</color>
+    <color name="fox_card">#22252A</color>
+    <color name="fox_elevated">#292C31</color>
+    <color name="fox_border">#353941</color>
+    <color name="fox_text">#F1F2F3</color>
+    <color name="fox_secondary">#A5A9B0</color>
+    <string name="fox_bottom_edge">System navigation</string>
+    <string name="fox_bottom_gestures">From an app, swipe up quickly from the bottom edge and release for Home. Swipe up, pause, then release for Recents.</string>
+    <string name="fox_check_navigation">Check Home and Recents</string>
+    <string name="fox_unsupported_sdk">This Quickstep build does not support your Android version.</string>
+    <string name="fox_missing_home">Select Foxlauncher as the default Home app, then tap here to check again.</string>
+    <string name="fox_missing_gestures">Turn on gesture navigation in system settings, then check again.</string>
+    <string name="fox_missing_recents">Foxlauncher is Home. Recents also needs system integration, such as QuickSwitch on a supported ROM. Keep the original launcher installed.</string>
+    <string name="fox_missing_system_app">Android does not recognize Foxlauncher as a system app. Keep the original launcher installed.</string>
+    <string name="fox_missing_permissions">The system has not granted all required Quickstep permissions. Check the ROM integration.</string>
+    <string name="fox_missing_system_ui">Foxlauncher is the Recents provider. No SystemUI connection detected. Keep the original launcher installed.</string>
+    <string name="fox_missing_input">No active gesture receiver detected on the main screen. Open Foxlauncher Home, then check again.</string>
+    <string name="fox_gesture_blocked">SystemUI currently blocks Home, Recents or gesture navigation. Check again after unlocking and closing system panels.</string>
+    <string name="fox_separate_overview">Quickstep is using a separate overview. Check the Home and Recents selections.</string>
+    <string name="fox_connected">SystemUI connected. Test both gestures from an app.</string>
+    <string name="fox_status_unknown">Navigation status unavailable. Keep the original launcher installed.</string>
+</resources>

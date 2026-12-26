@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Source for the device framework overlay in a test ROM with Foxlauncher integrated. -->
+<resources>
+    <string name="config_recentsComponentName" translatable="false">com.ditz.foxlauncher.debug/com.android.quickstep.RecentsActivity</string>
+</resources>

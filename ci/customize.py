@@ -1,0 +1,169 @@
+"""Apply the reviewed Foxlauncher changes to a disposable, pinned Actions checkout."""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+
+UPSTREAM = '1ca9f981d8a37955118801e244d944262ae44274'
+ROOT = Path('lawnchair')
+APP = ROOT / 'lawnchair'
+SRC = APP / 'src/app/lawnchair'
+FOX = Path('fox')
+
+
+def change(path, *pairs):
+    text = path.read_text()
+    for old, new in pairs:
+        if text.count(old) != 1:
+            raise ValueError(f'{path}: expected one occurrence of {old!r}')
+        text = text.replace(old, new)
+    path.write_text(text)
+
+
+def add(source, target):
+    if target.exists():
+        raise FileExistsError(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
+# Only display strings. Leave license notices, sponsorship, links and identifiers intact.
+def brand_strings(xml):
+    def rename(match):
+        start, name, text = match.groups()
+        if not name or re.search(
+                r'copyright|license|credit|contributor|attribution|sponsor|team', name, re.I):
+            return match[0]
+        text = re.sub(r'<[^>]+>|https?://[^\s<]+|(?<![\w./@])Lawnchair(?![\w/]|\.\w)',
+                      lambda m: 'Foxlauncher' if m[0] == 'Lawnchair' else m[0], text)
+        return start + text + '</string>'
+    return re.sub(r'<!--.*?-->|(<string\s+name="([\w.]+)"[^>]*(?<!/)>)(.*?)</string>',
+                  rename, xml, flags=re.S)
+
+
+def identity():
+    change(ROOT / 'build.gradle',
+           ("applicationId 'app.lawnchair'", "applicationId 'com.ditz.foxlauncher'"),
+           ('"derived_app_name", "Lawnchair (Debug)"', '"derived_app_name", "Foxlauncher"'),
+           ('"derived_app_name", "Lawnchair"', '"derived_app_name", "Foxlauncher"'),
+           ('            applicationIdSuffix ".debug"',
+            '            applicationIdSuffix ".debug"\n'
+            '            resValue("string", "launcher_component", "com.ditz.foxlauncher.debug/app.lawnchair.LawnchairLauncher")'),
+           ('output.outputFileName.set("Lawnchair.', 'output.outputFileName.set("Foxlauncher.'),
+           ('    debugImplementation libs.leakcanary.android\n', ''),
+           ('    debugImplementation libs.leakcanary.androidstudio\n', ''))
+    for manifest in ('AndroidManifest-common.xml', 'quickstep/AndroidManifest.xml',
+                     'quickstep/AndroidManifest-launcher.xml'):
+        change(ROOT / manifest, ('android:icon="@drawable/ic_launcher_home"',
+                                 'android:icon="@mipmap/fox_home"'))
+    change(APP / 'AndroidManifest.xml', ('@mipmap/ic_launcher_home', '@mipmap/fox_home'),
+           ('@mipmap/ic_settings', '@mipmap/fox_home'),
+           ('android:scheme="lawnchair"', 'android:scheme="foxlauncher"'),
+           ('app.lawnchair.START_ACTION', '${applicationId}.START_ACTION'))
+    change(SRC / 'gestures/ui/LawnchairShortcutActivity.kt',
+           ('const val START_ACTION = "app.lawnchair.START_ACTION"',
+            'const val START_ACTION = com.android.launcher3.BuildConfig.APPLICATION_ID + ".START_ACTION"'))
+    change(SRC / 'ui/preferences/navigation/PreferenceRoutes.kt',
+           ('private const val URI = "lawnchair://settings"',
+            'private const val URI = "foxlauncher://settings"'))
+    change(SRC / 'ui/preferences/about/About.kt', ('R.drawable.ic_launcher_home_comp', 'R.drawable.fox_mark'))
+    for path in (FOX / 'res').rglob('*.xml'):
+        add(path, APP / path.relative_to(FOX))
+    for base in (APP, ROOT, ROOT / 'quickstep'):
+        for path in base.glob('res/values*/strings*.xml'):
+            xml = path.read_text()
+            branded = brand_strings(xml)
+            if branded != xml:
+                path.write_text(branded)
+    if 'Welcome to Foxlauncher!' not in (APP / 'res/values/strings.xml').read_text():
+        raise ValueError('Check the onboarding strings')
+
+
+def quickstep():
+    # Use the same SDK bounds as release for both QuickSwitch and LawnchairApp.
+    change(ROOT / 'build.gradle', ('''            manifestPlaceholders.quickstepMinSdk = "0"
+            manifestPlaceholders.quickstepMaxSdk = "100000"
+            buildConfigField "int", "QUICKSTEP_MIN_SDK", "0"
+            buildConfigField "int", "QUICKSTEP_MAX_SDK", "100000"
+''', ''))
+    destinations = SRC / 'ui/preferences/destinations'
+    add(FOX / 'BottomNavigationStatus.kt', destinations / 'BottomNavigationStatus.kt')
+    change(destinations / 'GesturePreferences.kt',
+           ('        PreferenceGroup {', '        BottomNavigationStatus()\n        PreferenceGroup {'))
+    # Read the existing connection on demand; never bind a second service from Settings.
+    java = ROOT / 'quickstep/src/com/android'
+    change(java / 'quickstep/TouchInteractionService.java',
+           ('        @VisibleForTesting\n        public void injectFakeTrackpadForTesting()',
+            '''        public boolean hasBottomGestureInput() {
+            TouchInteractionService tis = mTis.get();
+            return tis != null && tis.getInputMonitorCompat(DEFAULT_DISPLAY) != null
+                    && tis.getInputEventReceiver(DEFAULT_DISPLAY) != null;
+        }
+
+        @VisibleForTesting
+        public void injectFakeTrackpadForTesting()'''))
+    change(java / 'launcher3/uioverrides/QuickstepLauncher.java',
+           ('    private void onTISConnected(TISBinder binder) {',
+            '''    public boolean hasBottomGestureInput() {
+        TISBinder binder = mTISBindHelper == null ? null : mTISBindHelper.getBinder();
+        return binder != null && binder.hasBottomGestureInput();
+    }
+
+    private void onTISConnected(TISBinder binder) {'''))
+
+
+def defaults():
+    change(SRC / 'preferences/PreferenceManager.kt',
+           ('"pref_launcherTheme", "system"', '"pref_launcherTheme", "dark"'),
+           ('"pref_wallpaperScrolling", true', '"pref_wallpaperScrolling", false'))
+    change(SRC / 'preferences2/PreferenceManager2.kt', *[
+        (f'"{key}"),\n        defaultValue = true,', f'"{key}"),\n        defaultValue = false,')
+        for key in ('enable_global_prediction', 'enable_wallpaper_depth_effect')])
+    change(APP / 'res/values/config.xml',
+           ('"config_default_accent_color" translatable="false">no_default',
+            '"config_default_accent_color" translatable="false">custom|#FFC5CBD3'),
+           *[(f'"config_default_{key}">true</bool>', f'"config_default_{key}">false</bool>')
+             for key in ('enable_smartspace', 'always_reload_icons', 'show_scrollbar', 'live_information_enabled',
+                          'live_information_show_announcements', 'show_suggested_apps_at_drawer_top')])
+    change(APP / 'res/values/colors.xml', *[
+        (f'"{name}">@color/system_{old}', f'"{name}">@color/fox_{new}')
+        for name, old, new in [('background_device_default_dark', 'neutral1_900', 'background'),
+                               ('background_floating_device_default_dark', 'neutral2_900', 'surface'),
+                               ('surface_dark', 'neutral1_800', 'surface'),
+                               ('surface_header_dark', 'neutral1_700', 'elevated'),
+                               ('surface_variant_dark', 'neutral1_700', 'card')]])
+    change(SRC / 'ui/theme/Theme.kt',
+           ('import android.graphics.Color\n', 'import android.graphics.Color\nimport com.android.launcher3.R\n'),
+           ('    return colorScheme.toComposeColorScheme(isDark = darkTheme)',
+             (FOX / 'Theme.kt.inc').read_text().rstrip()))
+
+
+def check_gestures():
+    # Keep upstream's dispatch, cancellation and policy checks together when rebasing.
+    handler = ROOT / 'quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java'
+    local = SRC / 'gestures/VerticalSwipeTouchController.kt'
+    for path, required in [
+        (handler, ('if (isCancel) { endTarget = LAST_TASK;',
+                   'final boolean isSwipeUp = endVelocity < 0;',
+                   'return willGoToNewTask ? NEW_TASK : HOME;',
+                   'else if (mIsMotionPaused) { return RECENTS;',
+                   'if (mDeviceState.isOverviewDisabled() && endTarget == RECENTS) { return LAST_TASK;')),
+        (local, ('if ((ev.edgeFlags and Utilities.EDGE_NAV_BAR) != 0) { return false',)),
+    ]:
+        source = ' '.join(path.read_text().split())
+        for branch in required:
+            if branch not in source:
+                raise ValueError(f'{path}: review gesture handling: {branch}')
+
+
+if __name__ == '__main__':
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        raise SystemExit('Use the manual GitHub Actions workflow')
+    if subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip() != UPSTREAM:
+        raise SystemExit('Unexpected Lawnchair commit')
+    identity()
+    quickstep()
+    defaults()
+    check_gestures()

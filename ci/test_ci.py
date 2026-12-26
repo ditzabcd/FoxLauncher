@@ -1,8 +1,13 @@
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
-from verify import check_manifest
+import customize
+from verify import PACKAGE, RECENTS, check_manifest
 
 
 class Preflight(unittest.TestCase):
@@ -23,10 +28,15 @@ class Preflight(unittest.TestCase):
                 self.assertRegex(step['uses'], r'@[0-9a-f]{40}$')
         source = next(s['with'] for s in steps if 'repository' in s.get('with', {}))
         self.assertEqual(source['repository'], 'LawnchairLauncher/lawnchair')
-        self.assertRegex(source['ref'], r'^[0-9a-f]{40}$')
+        self.assertEqual(source['ref'], customize.UPSTREAM)
         self.assertEqual(source['submodules'], 'true')
         self.assertEqual(source['persist-credentials'], 'false')
         build = next(s for s in steps if './gradlew' in s.get('run', ''))
+        runs = [s.get('run') for s in steps]
+        self.assertLess(steps.index(next(s for s in steps if s.get('with') == source)),
+                        runs.index('python3 -B ci/customize.py'))
+        self.assertLess(runs.index('python3 -B ci/customize.py'), steps.index(build))
+        self.assertLess(steps.index(build), runs.index('python3 -B ci/verify.py'))
         self.assertEqual(build['working-directory'], source['path'])
         self.assertIn(':assembleLawnWithQuickstepGithubDebug', build['run'].split())
         self.assertIn('--no-scan', build['run'].split())
@@ -38,16 +48,120 @@ class Preflight(unittest.TestCase):
             'lawnchair/LICENSE.txt',
         })
 
-    def test_home_filter(self):
+    def test_home_and_quickstep(self):
         xml = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="app.lawnchair.debug"><application>
+          package="com.ditz.foxlauncher.debug">
+          <uses-permission android:name="android.permission.MONITOR_INPUT"/>
+          <uses-permission android:name="android.permission.START_TASKS_FROM_RECENTS"/>
+          <uses-permission android:name="android.permission.CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS"/>
+          <uses-permission android:name="android.permission.MANAGE_ACTIVITY_TASKS"/>
+          <application android:name="app.lawnchair.LawnchairApp">
           <activity android:name="app.lawnchair.LawnchairLauncher" android:exported="true">
           <intent-filter><action android:name="android.intent.action.MAIN"/>
           <category android:name="android.intent.category.HOME"/>
           <category android:name="android.intent.category.DEFAULT"/></intent-filter>
-          </activity></application></manifest>'''
+          </activity>
+          <activity android:name="com.android.quickstep.RecentsActivity"/>
+          <service android:name="com.android.quickstep.TouchInteractionService"
+            android:exported="true" android:directBootAware="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE">
+            <intent-filter><action android:name="android.intent.action.QUICKSTEP_SERVICE"/></intent-filter>
+          </service>
+          <meta-data android:name="xyz.paphonb.quickstepswitcher.minSdk" android:value="35"/>
+          <meta-data android:name="xyz.paphonb.quickstepswitcher.maxSdk" android:value="37"/>
+          <provider android:authorities="com.ditz.foxlauncher.debug.settings"/>
+          </application></manifest>'''
         check_manifest(xml)
-        for invalid in (xml.replace('.debug', ''), xml.replace('true', 'false'),
-                        xml.replace('<category ', '</intent-filter><intent-filter><category ', 1)):
+        for old, new in [('.debug', ''), ('true', 'false'),
+                         ('<category ', '</intent-filter><intent-filter><category '),
+                         ('RecentsActivity', 'OtherActivity'), ('TouchInteractionService', 'OtherService'),
+                         ('directBootAware="true"', 'directBootAware="false"'),
+                         ('android:exported="true" android:direct', 'android:exported="false" android:direct'),
+                         ('<service ', '<service android:enabled="false" '),
+                         ('<service ', '<service android:process=":other" '),
+                         ('MONITOR_INPUT', 'OTHER'), ('START_TASKS_FROM_RECENTS', 'OTHER'),
+                         ('CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS', 'OTHER'),
+                         ('MANAGE_ACTIVITY_TASKS', 'OTHER'),
+                         ('STATUS_BAR_SERVICE', 'STATUS_BAR'), ('QUICKSTEP_SERVICE', 'OTHER'),
+                         ('35', '0'), ('37', '100000'), ('maxSdk', 'missing'),
+                         ('</service>', '''</service><service android:name="other"><intent-filter>
+                          <action android:name="android.intent.action.QUICKSTEP_SERVICE"/></intent-filter></service>'''),
+                         ('com.ditz.foxlauncher.debug.settings', 'app.lawnchair.debug.settings'),
+                         ('com.ditz.foxlauncher.debug.settings', 'com.transsion.launcher3'),
+                         ('.debug.settings', '.debug.settings;com.ditz.foxlauncher.debug.settings')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check_manifest(xml.replace(old, new, 1))
+
+    def test_rom_target(self):
+        resources = ET.parse('xos/values/fox_recents.xml').getroot()
+        self.assertEqual([(e.get('name'), e.text) for e in resources],
+                         [('config_recentsComponentName', f'{PACKAGE}/{RECENTS}')])
+
+    def test_system_gesture_paths(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)), \
+                patch.object(customize, 'SRC', Path(tmp) / 'src'):
+            handler = customize.ROOT / 'quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java'
+            local = customize.SRC / 'gestures/VerticalSwipeTouchController.kt'
+            handler.parent.mkdir(parents=True)
+            local.parent.mkdir(parents=True)
+            handler.write_text('''if (isCancel) { endTarget = LAST_TASK; }
+                final boolean isSwipeUp = endVelocity < 0;
+                return willGoToNewTask ? NEW_TASK : HOME;
+                else if (mIsMotionPaused) { return RECENTS; }
+                if (mDeviceState.isOverviewDisabled() && endTarget == RECENTS) { return LAST_TASK; }''')
+            local.write_text('if ((ev.edgeFlags and Utilities.EDGE_NAV_BAR) != 0) {\n return false }')
+            customize.check_gestures()
+            for path, token in [(handler, 'HOME'), (handler, 'mIsMotionPaused'), (handler, 'isCancel'),
+                                (handler, 'isOverviewDisabled'), (local, 'return false')]:
+                source = path.read_text()
+                path.write_text(source.replace(token, 'changed'))
+                with self.subTest(token=token), self.assertRaises(ValueError):
+                    customize.check_gestures()
+                path.write_text(source)
+
+    def test_quickstep_adapter(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)), \
+                patch.object(customize, 'SRC', Path(tmp) / 'src'):
+            gradle = Path(tmp) / 'build.gradle'
+            gradle.write_text('''            manifestPlaceholders.quickstepMinSdk = quickstepMinSdk
+            manifestPlaceholders.quickstepMinSdk = "0"
+            manifestPlaceholders.quickstepMaxSdk = "100000"
+            buildConfigField "int", "QUICKSTEP_MIN_SDK", "0"
+            buildConfigField "int", "QUICKSTEP_MAX_SDK", "100000"
+''')
+            page = customize.SRC / 'ui/preferences/destinations/GesturePreferences.kt'
+            page.parent.mkdir(parents=True)
+            page.write_text('        PreferenceGroup {\n        }')
+            java = Path(tmp) / 'quickstep/src/com/android'
+            service = java / 'quickstep/TouchInteractionService.java'
+            launcher = java / 'launcher3/uioverrides/QuickstepLauncher.java'
+            service.parent.mkdir(parents=True)
+            launcher.parent.mkdir(parents=True)
+            service.write_text('        @VisibleForTesting\n        public void injectFakeTrackpadForTesting() {}')
+            launcher.write_text('    private void onTISConnected(TISBinder binder) {}')
+            customize.quickstep()
+            self.assertIn('tis.getInputEventReceiver(DEFAULT_DISPLAY) != null', service.read_text())
+            self.assertIn('tis.getInputMonitorCompat(DEFAULT_DISPLAY) != null', service.read_text())
+            self.assertIn('binder != null && binder.hasBottomGestureInput()', launcher.read_text())
+            self.assertEqual(gradle.read_text().strip(), 'manifestPlaceholders.quickstepMinSdk = quickstepMinSdk')
+            self.assertEqual(page.read_text().count('BottomNavigationStatus()'), 1)
+            self.assertEqual(page.with_name('BottomNavigationStatus.kt').read_bytes(),
+                             Path('fox/BottomNavigationStatus.kt').read_bytes())
             with self.assertRaises(ValueError):
-                check_manifest(invalid)
+                customize.quickstep()
+
+    def test_branding_preserves_credits_and_links(self):
+        xml = '''<!-- Lawnchair --><string name="license">Lawnchair</string>
+          <string name="welcome">Welcome to Lawnchair!</string>
+          <string name="help">https://github.com/LawnchairLauncher/Lawnchair</string>'''
+        self.assertEqual(customize.brand_strings(xml), xml.replace('to Lawnchair!', 'to Foxlauncher!'))
+
+    def test_navigation_strings(self):
+        for path in Path('fox/res').rglob('*.xml'):
+            ET.parse(path)
+        en, id_ = [{s.get('name') for s in ET.parse(f'fox/res/{folder}/fox.xml').findall('string')}
+                   for folder in ('values', 'values-in')]
+        self.assertEqual(en, id_)
+        status = Path('fox/BottomNavigationStatus.kt').read_text()
+        for name in en:
+            self.assertIn(f'R.string.{name}', status)
