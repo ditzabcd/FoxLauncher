@@ -3,6 +3,7 @@ package app.lawnchair.ui.preferences.destinations
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -38,13 +39,24 @@ internal fun BottomNavigationStatus() {
             label = stringResource(R.string.fox_check_navigation),
             subtitle = stringResource(status.message) + (status.provider?.let {
                 "\n" + stringResource(R.string.fox_recents_provider, it)
+            } ?: "") + (status.secondaryHome?.let {
+                "\n" + stringResource(R.string.fox_secondary_home, it)
             } ?: ""),
             onClick = { status = navigationStatus(context) },
         )
     }
 }
 
-private data class NavigationStatus(val message: Int, val provider: String? = null)
+private data class NavigationStatus(val message: Int, val provider: String? = null, val secondaryHome: String? = null)
+
+@Suppress("DEPRECATION")
+private fun hasQuickstepService(context: Context): Boolean {
+    val intent = Intent("android.intent.action.QUICKSTEP_SERVICE").setPackage(context.packageName)
+    val service = context.packageManager.resolveService(intent, PackageManager.MATCH_SYSTEM_ONLY)?.serviceInfo
+        ?: return false
+    return service.packageName == context.packageName && service.name == "com.android.quickstep.TouchInteractionService" &&
+        service.exported && service.permission == "android.permission.STATUS_BAR_SERVICE"
+}
 
 private fun navigationStatus(context: Context): NavigationStatus {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -54,6 +66,9 @@ private fun navigationStatus(context: Context): NavigationStatus {
     }
     return try {
         val recents = LawnchairApp.instance.configuredRecents()
+        @Suppress("DiscouragedApi")
+        val secondaryId = context.resources.getIdentifier("config_secondaryHomePackage", "string", "android")
+        val secondaryHome = if (secondaryId == 0) null else context.getString(secondaryId)
         val message = when {
             context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_HOME) != true ->
                 R.string.fox_missing_home
@@ -63,6 +78,7 @@ private fun navigationStatus(context: Context): NavigationStatus {
             !LawnchairApp.isRecentsEnabled -> R.string.fox_recents_changed
             context.applicationInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 ->
                 R.string.fox_missing_system_app
+            !hasQuickstepService(context) -> R.string.fox_missing_service
             listOf("MONITOR_INPUT", "START_TASKS_FROM_RECENTS", "CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS", "MANAGE_ACTIVITY_TASKS")
                 .any { context.checkSelfPermission("android.permission.$it") != PackageManager.PERMISSION_GRANTED } ->
                 R.string.fox_missing_permissions
@@ -80,7 +96,7 @@ private fun navigationStatus(context: Context): NavigationStatus {
                 }
             }
         }
-        NavigationStatus(message, recents?.packageName)
+        NavigationStatus(message, recents?.packageName, secondaryHome)
     } catch (_: RuntimeException) {
         NavigationStatus(R.string.fox_status_unknown)
     }

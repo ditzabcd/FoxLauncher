@@ -10,6 +10,8 @@
     <string name="fox_bottom_gestures">From an app, swipe up quickly from the bottom edge and release for Home. Swipe up, pause, then release for Recents.</string>
     <string name="fox_check_navigation">Check Home and Recents</string>
     <string name="fox_recents_provider">Configured Recents package: %1$s</string>
+    <string name="fox_secondary_home">Configured secondary Home: %1$s</string>
+    <string name="fox_missing_service">Android cannot resolve the Foxlauncher system Quickstep service. Keep the original launcher installed.</string>
     <string name="fox_recents_changed">The system selects Foxlauncher, but Quickstep is inactive in this session. Check again after Foxlauncher restarts.</string>
     <string name="fox_unsupported_sdk">This Quickstep build does not support your Android version.</string>
     <string name="fox_missing_home">Select Foxlauncher as the default Home app, then tap here to check again.</string>

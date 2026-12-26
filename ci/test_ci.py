@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -5,9 +6,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import customize
-from verify import PACKAGE, RECENTS, check_manifest
+from verify import PACKAGE, RECENTS, check_manifest, stage_prebuilt
 
 
 class Preflight(unittest.TestCase):
@@ -44,11 +46,7 @@ class Preflight(unittest.TestCase):
         self.assertIn('--no-scan', build['run'].split())
         upload = steps[-1]['with']
         self.assertEqual(upload['if-no-files-found'], 'error')
-        self.assertEqual(set(upload['path'].splitlines()), {
-            'lawnchair/build/outputs/apk/**/*.apk',
-            'lawnchair/build/outputs/apk/**/*.apk.sha256',
-            'lawnchair/LICENSE.txt',
-        })
+        self.assertEqual(upload['path'], 'bundle/')
 
     def test_home_and_quickstep(self):
         xml = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -61,6 +59,11 @@ class Preflight(unittest.TestCase):
           <activity android:name="app.lawnchair.LawnchairLauncher" android:exported="true">
           <intent-filter><action android:name="android.intent.action.MAIN"/>
           <category android:name="android.intent.category.HOME"/>
+          <category android:name="android.intent.category.DEFAULT"/></intent-filter>
+          </activity>
+          <activity android:name="com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher" android:exported="true">
+          <intent-filter><action android:name="android.intent.action.MAIN"/>
+          <category android:name="android.intent.category.SECONDARY_HOME"/>
           <category android:name="android.intent.category.DEFAULT"/></intent-filter>
           </activity>
           <activity android:name="com.android.quickstep.RecentsActivity"/>
@@ -76,6 +79,8 @@ class Preflight(unittest.TestCase):
         check_manifest(xml)
         for old, new in [('.debug', ''), ('true', 'false'),
                          ('<category ', '</intent-filter><intent-filter><category '),
+                         ('SECONDARY_HOME', 'HOME'), ('SecondaryDisplayLauncher', 'OtherLauncher'),
+                         ('SecondaryDisplayLauncher" android:exported="true', 'SecondaryDisplayLauncher" android:exported="false'),
                          ('RecentsActivity', 'OtherActivity'), ('TouchInteractionService', 'OtherService'),
                          ('directBootAware="true"', 'directBootAware="false"'),
                          ('android:exported="true" android:direct', 'android:exported="false" android:direct'),
@@ -95,9 +100,53 @@ class Preflight(unittest.TestCase):
                 check_manifest(xml.replace(old, new, 1))
 
     def test_rom_target(self):
-        resources = ET.parse('xos/values/fox_recents.xml').getroot()
+        resources = ET.parse('xos/overlay/frameworks/base/core/res/res/values/fox_recents.xml').getroot()
         self.assertEqual([(e.get('name'), e.text) for e in resources],
-                         [('config_recentsComponentName', f'{PACKAGE}/{RECENTS}')])
+                         [('config_recentsComponentName', f'{PACKAGE}/{RECENTS}'),
+                          ('config_secondaryHomePackage', PACKAGE)])
+
+    def test_prebuilt_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp) / 'debug.apk', Path(tmp) / 'bundle'
+            for compression in (ZIP_DEFLATED, ZIP_STORED):
+                with ZipFile(source, 'w', compression) as archive:
+                    archive.writestr('lib/arm64-v8a/libtest.so', b'fixture')
+                if compression == ZIP_DEFLATED:
+                    with self.assertRaisesRegex(ValueError, 'Compressed native'):
+                        stage_prebuilt(source, out)
+                    self.assertFalse(out.exists())
+                else:
+                    stage_prebuilt(source, out)
+            bp = (out / 'Android.bp').read_text()
+            for field in ('name: "FoxlauncherDebug"', 'apk: "FoxlauncherDebug.apk"',
+                          'preprocessed: true', 'system_ext_specific: true'):
+                self.assertIn(field, bp)
+            product = (out / 'product.mk').read_text()
+            self.assertIn('PRODUCT_PACKAGES += FoxlauncherDebug', product)
+            self.assertIn('PRODUCT_PACKAGE_OVERLAYS += $(call my-dir)/overlay', product)
+            self.assertTrue((out / 'overlay/frameworks/base/core/res/res/values/fox_recents.xml').is_file())
+            self.assertEqual((out / 'FoxlauncherDebug.apk').read_bytes(), source.read_bytes())
+            self.assertEqual((out / 'FoxlauncherDebug.apk.sha256').read_text(),
+                             hashlib.sha256(source.read_bytes()).hexdigest() + '  FoxlauncherDebug.apk\n')
+
+    def test_secondary_home(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)), \
+                patch.object(customize, 'APP', Path(tmp) / 'lawnchair'):
+            manifest = customize.APP / 'AndroidManifest.xml'
+            layout = customize.ROOT / 'res/layout/search_container_all_apps.xml'
+            view = customize.ROOT / 'src/com/android/launcher3/allapps/SecondaryLauncherAllAppsContainerView.java'
+            for file in (manifest, layout, view):
+                file.parent.mkdir(parents=True)
+            manifest.write_text('''        <activity
+            android:name="com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher"
+            tools:node="remove" /><activity other="keep"/>''')
+            layout.write_text('<AppsSearchContainerLayout id="@id/search_container_all_apps"/>')
+            view.write_text('import android.util.AttributeSet;\n'
+                            '    protected void updateBackgroundVisibility(DeviceProfile deviceProfile) {}')
+            customize.secondary_home()
+            self.assertEqual(manifest.read_text(), '<activity other="keep"/>')
+            self.assertEqual((customize.APP / 'res/layout/fox_secondary_search.xml').read_bytes(), layout.read_bytes())
+            self.assertIn('inflate(R.layout.fox_secondary_search, this, false)', view.read_text())
 
     def test_system_gesture_paths(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)), \
@@ -199,5 +248,6 @@ class Preflight(unittest.TestCase):
         for name in en:
             self.assertIn(f'R.string.{name}', status)
         for folder in ('values', 'values-in'):
-            self.assertEqual(ET.parse(f'fox/res/{folder}/fox.xml').find(
-                'string[@name="fox_recents_provider"]').text.count('%1$s'), 1)
+            resources = ET.parse(f'fox/res/{folder}/fox.xml')
+            for key in ('fox_recents_provider', 'fox_secondary_home'):
+                self.assertEqual(resources.find(f'string[@name="{key}"]').text.count('%1$s'), 1)

@@ -1,0 +1,7 @@
+// Prebuilt for an isolated test product only. Keep the verified APK signature.
+android_app_import {
+    name: "FoxlauncherDebug",
+    apk: "FoxlauncherDebug.apk",
+    system_ext_specific: true,
+    preprocessed: true,
+}

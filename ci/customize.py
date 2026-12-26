@@ -139,6 +139,27 @@ def quickstep():
     private void onTISConnected(TISBinder binder) {'''))
 
 
+def secondary_home():
+    # The common manifest already declares MAIN/SECONDARY_HOME. Lawnchair removes it.
+    change(APP / 'AndroidManifest.xml', ('''        <activity
+            android:name="com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher"
+            tools:node="remove" />''', ''))
+    # Lawnchair's primary search view assumes a LawnchairLauncher context.
+    layout = ROOT / 'res/layout/search_container_all_apps.xml'
+    add(layout, APP / 'res/layout/fox_secondary_search.xml')
+    view = ROOT / 'src/com/android/launcher3/allapps/SecondaryLauncherAllAppsContainerView.java'
+    change(view, ('import android.util.AttributeSet;', '''import android.util.AttributeSet;
+import android.view.View;
+import com.android.launcher3.R;'''),
+           ('    protected void updateBackgroundVisibility(DeviceProfile deviceProfile) {}',
+            '''    protected void updateBackgroundVisibility(DeviceProfile deviceProfile) {}
+
+    @Override
+    protected View inflateSearchBar() {
+        return getLayoutInflater().inflate(R.layout.fox_secondary_search, this, false);
+    }'''))
+
+
 def defaults():
     change(SRC / 'preferences/PreferenceManager.kt',
            ('"pref_launcherTheme", "system"', '"pref_launcherTheme", "dark"'),
@@ -199,6 +220,7 @@ if __name__ == '__main__':
         raise SystemExit('Unexpected Lawnchair commit')
     identity()
     quickstep()
+    secondary_home()
     defaults()
     check_gestures()
     with tempfile.TemporaryDirectory() as directory:

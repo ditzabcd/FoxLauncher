@@ -3,6 +3,8 @@
     <string name="fox_bottom_gestures">Dari aplikasi, geser cepat ke atas dari tepi bawah lalu lepas untuk kembali ke Home. Geser ke atas, tahan sebentar, lalu lepas untuk membuka Recents.</string>
     <string name="fox_check_navigation">Periksa Home dan Recents</string>
     <string name="fox_recents_provider">Paket Recents di konfigurasi sistem: %1$s</string>
+    <string name="fox_secondary_home">Home layar kedua di konfigurasi sistem: %1$s</string>
+    <string name="fox_missing_service">Android belum menemukan layanan Quickstep Foxlauncher sebagai layanan sistem. Pertahankan launcher bawaan.</string>
     <string name="fox_recents_changed">Sistem menunjuk ke Foxlauncher, tetapi Quickstep belum aktif di sesi ini. Periksa lagi setelah Foxlauncher dimulai ulang.</string>
     <string name="fox_unsupported_sdk">Versi Quickstep ini belum mendukung versi Android perangkat.</string>
     <string name="fox_missing_home">Pilih Foxlauncher sebagai aplikasi Home bawaan, lalu ketuk di sini untuk memeriksa lagi.</string>

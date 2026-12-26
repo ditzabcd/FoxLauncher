@@ -1,12 +1,15 @@
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from xml.etree import ElementTree as ET
+from zipfile import ZIP_STORED, ZipFile
 
 
 PACKAGE = 'com.ditz.foxlauncher.debug'
 HOME = 'app.lawnchair.LawnchairLauncher'
+SECONDARY = 'com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher'
 RECENTS = 'com.android.quickstep.RecentsActivity'
 SERVICE = 'com.android.quickstep.TouchInteractionService'
 ACTION = 'android.intent.action.QUICKSTEP_SERVICE'
@@ -29,12 +32,13 @@ def check_manifest(xml):
         return matches[0]
 
     home = component('activity', HOME)
-    if home.get(ANDROID + 'exported') != 'true' or not any(
-        'android.intent.action.MAIN' in {a.get(name) for a in intent.findall('action')} and
-        {'android.intent.category.HOME', 'android.intent.category.DEFAULT'} <=
-        {c.get(name) for c in intent.findall('category')} for intent in home.findall('intent-filter')
-    ):
-        raise ValueError('Missing exported MAIN/HOME/DEFAULT activity')
+    for activity, category in [(home, 'HOME'), (component('activity', SECONDARY), 'SECONDARY_HOME')]:
+        if activity.get(ANDROID + 'exported') != 'true' or not any(
+            'android.intent.action.MAIN' in {a.get(name) for a in intent.findall('action')} and
+            {f'android.intent.category.{category}', 'android.intent.category.DEFAULT'} <=
+            {c.get(name) for c in intent.findall('category')} for intent in activity.findall('intent-filter')
+        ):
+            raise ValueError(f'Missing exported MAIN/{category}/DEFAULT activity')
 
     recents = component('activity', RECENTS)
     service = component('service', SERVICE)
@@ -67,6 +71,24 @@ def check_manifest(xml):
             authorities.add(authority)
 
 
+def stage_prebuilt(source, output):
+    # Android 16 Soong checks preprocessed APKs for uncompressed embedded JNI.
+    with ZipFile(source) as archive:
+        for entry in archive.infolist():
+            if entry.filename.startswith('lib/') and entry.filename.endswith('.so') and entry.compress_type != ZIP_STORED:
+                raise ValueError(f'Compressed native library: {entry.filename}')
+    output.mkdir()
+    for name in ('Android.bp', 'product.mk', 'README.md'):
+        shutil.copyfile(Path('xos') / name, output / name)
+    shutil.copytree('xos/overlay', output / 'overlay')
+    apk = output / 'FoxlauncherDebug.apk'
+    shutil.copyfile(source, apk)
+    with apk.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    apk.with_suffix('.apk.sha256').write_text(f'{digest}  {apk.name}\n')
+    return digest
+
+
 if __name__ == '__main__':
     if os.environ.get('GITHUB_ACTIONS') != 'true':
         raise SystemExit('APK verification runs on GitHub Actions only')
@@ -75,11 +97,13 @@ if __name__ == '__main__':
     if len(apks) != 1:
         raise SystemExit(f'Expected one APK, found {len(apks)}')
     apk = apks[0]
-    subprocess.run([sdk / 'build-tools/37.0.0/apksigner', 'verify', apk], check=True)
+    tools = sdk / 'build-tools/37.0.0'
+    subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
+    subprocess.run([tools / 'zipalign', '-c', '-p', '4', apk], check=True)
     analyzer = sdk / 'cmdline-tools/latest/bin/apkanalyzer'
     check_manifest(subprocess.check_output([analyzer, 'manifest', 'print', apk]))
-    print(f'HOME: {PACKAGE}/{HOME}\nRecents: {PACKAGE}/{RECENTS}\nQuickstep: {PACKAGE}/{SERVICE}')
-    with apk.open('rb') as stream:
-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    apk.with_suffix('.apk.sha256').write_text(f'{digest}  {apk.name}\n')
-    print(f'Verified {apk.name} ({apk.stat().st_size} bytes), SHA-256: {digest}')
+    print(f'HOME: {PACKAGE}/{HOME}\nSecondary HOME: {PACKAGE}/{SECONDARY}\n'
+          f'Recents: {PACKAGE}/{RECENTS}\nQuickstep: {PACKAGE}/{SERVICE}')
+    digest = stage_prebuilt(apk, Path('bundle'))
+    print(f'Verified FoxlauncherDebug.apk ({apk.stat().st_size} bytes), SHA-256: {digest}')
+    shutil.copyfile('lawnchair/LICENSE.txt', 'bundle/LICENSE.txt')
