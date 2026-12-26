@@ -34,6 +34,8 @@ class Preflight(unittest.TestCase):
         build = next(s for s in steps if './gradlew' in s.get('run', ''))
         runs = [s.get('run') for s in steps]
         self.assertLess(steps.index(next(s for s in steps if s.get('with') == source)),
+                         runs.index('python3 -B ci/customize.py'))
+        self.assertLess(steps.index(next(s for s in steps if 'setup-java@' in s.get('uses', ''))),
                         runs.index('python3 -B ci/customize.py'))
         self.assertLess(runs.index('python3 -B ci/customize.py'), steps.index(build))
         self.assertLess(steps.index(build), runs.index('python3 -B ci/verify.py'))
@@ -119,6 +121,17 @@ class Preflight(unittest.TestCase):
                     customize.check_gestures()
                 path.write_text(source)
 
+    def test_gesture_decision_extraction(self):
+        decision = '    private GestureEndTarget calculateEndTarget(\n        int example) { return HOME; }\n'
+        boundary = '    private boolean isScrollingToNewTask()'
+        test = customize.gesture_test_source('other code\n' + decision + boundary + ' { return true; }')
+        self.assertEqual(test.count(decision), 1)
+        self.assertNotIn('other code', test)
+        self.assertNotIn(boundary, test)
+        for source in (decision, boundary, decision * 2 + boundary, boundary + decision):
+            with self.assertRaises(ValueError):
+                customize.gesture_test_source(source)
+
     def test_quickstep_adapter(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)), \
                 patch.object(customize, 'SRC', Path(tmp) / 'src'):
@@ -132,14 +145,34 @@ class Preflight(unittest.TestCase):
             page = customize.SRC / 'ui/preferences/destinations/GesturePreferences.kt'
             page.parent.mkdir(parents=True)
             page.write_text('        PreferenceGroup {\n        }')
+            app = customize.SRC / 'LawnchairApp.kt'
+            app.write_text('''    private fun checkRecentsComponent(): Boolean {
+        val resId = resources.getIdentifier("config_recentsComponentName", "string", "android")
+        if (resId == 0) {
+            Log.d(TAG, "config_recentsComponentName not found, disabling recents")
+            return false
+        }
+
+        val recentsComponent = ComponentName.unflattenFromString(resources.getString(resId))
+        return recentsComponent != null
+    }''')
             java = Path(tmp) / 'quickstep/src/com/android'
             service = java / 'quickstep/TouchInteractionService.java'
             launcher = java / 'launcher3/uioverrides/QuickstepLauncher.java'
             service.parent.mkdir(parents=True)
             launcher.parent.mkdir(parents=True)
-            service.write_text('        @VisibleForTesting\n        public void injectFakeTrackpadForTesting() {}')
+            service.write_text('''        private final WeakReference<TouchInteractionService> mTis;
+                tis.initInputMonitor("TISBinder#onInitialize()");
+                executeForTaskbarManager(TaskbarManager::destroy);
+        @VisibleForTesting
+        public void injectFakeTrackpadForTesting() {}''')
             launcher.write_text('    private void onTISConnected(TISBinder binder) {}')
             customize.quickstep()
+            self.assertIn('val recentsComponent = configuredRecents()', app.read_text())
+            self.assertIn('if (resId == 0) null else ComponentName.unflattenFromString', app.read_text())
+            self.assertIn('mSystemUiInitialized = proxy != null;', service.read_text())
+            self.assertIn('mSystemUiInitialized = false;', service.read_text())
+            self.assertIn('return mSystemUiInitialized && tis != null', service.read_text())
             self.assertIn('tis.getInputEventReceiver(DEFAULT_DISPLAY) != null', service.read_text())
             self.assertIn('tis.getInputMonitorCompat(DEFAULT_DISPLAY) != null', service.read_text())
             self.assertIn('binder != null && binder.hasBottomGestureInput()', launcher.read_text())
@@ -165,3 +198,6 @@ class Preflight(unittest.TestCase):
         status = Path('fox/BottomNavigationStatus.kt').read_text()
         for name in en:
             self.assertIn(f'R.string.{name}', status)
+        for folder in ('values', 'values-in'):
+            self.assertEqual(ET.parse(f'fox/res/{folder}/fox.xml').find(
+                'string[@name="fox_recents_provider"]').text.count('%1$s'), 1)

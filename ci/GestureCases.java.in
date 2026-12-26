@@ -1,0 +1,50 @@
+package fox;
+
+import static fox.GestureCases.GestureEndTarget.*;
+
+// Exercise upstream's three decision methods with fixed phone state, without Android input.
+class GestureCases {
+    enum GestureEndTarget { HOME, RECENTS, LAST_TASK, NEW_TASK }
+    record PointF(float x, float y) {}
+    boolean mIsMotionPaused, mCanSlowSwipeGoHome, scrolling, blocked;
+    boolean isScrollingToNewTask() { return scrolling; }
+    boolean enableGestureNavHorizontalTouchSlop() { return true; }
+    final GestureCases mDeviceState = this, mContext = this, mGestureState = this;
+    boolean isOverviewDisabled() { return blocked; }
+    boolean isHandlingAtomicEvent() { return false; }
+    GestureCases getResources() { return this; }
+    float getDimension(int id) { return 1f; }
+    static class R { static class dimen { static final int quickstep_fling_threshold_speed = 1; } }
+    static class Utilities { static final boolean ATLEAST_S = false; }
+    static class ActiveGestureProtoLogProxy { static void logOnCalculateEndTarget(double... args) {} }
+    float dpiFromPx(float px) { return px; }
+    static class TaskView {}
+    static class DesktopTaskView extends TaskView {}
+    static class DesktopModeStatus { static boolean canEnterDesktopMode(Object context) { return false; } }
+    enum DesktopModeFlags { ENABLE_DESKTOP_WINDOWING_QUICK_SWITCH; boolean isTrue() { return false; } }
+    final GestureCases mRecentsView = this;
+    TaskView getNextPageTaskView() { return null; }
+    TaskView getCurrentPageTaskView() { return null; }
+    int getDestinationPage() { return 0; }
+    int getRunningTaskIndex() { return 0; }
+
+// QUICKSTEP_METHODS
+
+    public static void main(String[] args) {
+        if (!GestureCases.class.desiredAssertionStatus()) throw new IllegalStateException("Enable assertions");
+        var phone = new GestureCases();
+        var up = new PointF(0, -3);
+        var still = new PointF(0, 0);
+        assert phone.calculateEndTarget(up, -3, true, false, false) == HOME : "upward fling";
+        assert phone.calculateEndTarget(up, -3, true, true, false) == LAST_TASK : "cancel fling";
+        assert phone.calculateEndTarget(still, 0, false, false, false) == LAST_TASK : "short drag";
+        phone.mIsMotionPaused = true;
+        assert phone.calculateEndTarget(still, 0, false, false, false) == RECENTS : "hold";
+        assert phone.calculateEndTarget(still, 0, false, true, false) == LAST_TASK : "cancel hold";
+        phone.blocked = true;
+        assert phone.calculateEndTarget(still, 0, false, false, false) == LAST_TASK : "overview disabled";
+        phone.blocked = false;
+        phone.scrolling = true;
+        assert phone.calculateEndTarget(new PointF(3, 0), 0, false, false, true) == NEW_TASK : "horizontal switch";
+    }
+}

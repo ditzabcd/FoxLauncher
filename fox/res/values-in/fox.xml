@@ -2,6 +2,8 @@
     <string name="fox_bottom_edge">Navigasi sistem</string>
     <string name="fox_bottom_gestures">Dari aplikasi, geser cepat ke atas dari tepi bawah lalu lepas untuk kembali ke Home. Geser ke atas, tahan sebentar, lalu lepas untuk membuka Recents.</string>
     <string name="fox_check_navigation">Periksa Home dan Recents</string>
+    <string name="fox_recents_provider">Paket Recents di konfigurasi sistem: %1$s</string>
+    <string name="fox_recents_changed">Sistem menunjuk ke Foxlauncher, tetapi Quickstep belum aktif di sesi ini. Periksa lagi setelah Foxlauncher dimulai ulang.</string>
     <string name="fox_unsupported_sdk">Versi Quickstep ini belum mendukung versi Android perangkat.</string>
     <string name="fox_missing_home">Pilih Foxlauncher sebagai aplikasi Home bawaan, lalu ketuk di sini untuk memeriksa lagi.</string>
     <string name="fox_missing_gestures">Aktifkan navigasi gestur di pengaturan sistem, lalu periksa lagi.</string>
@@ -10,7 +12,7 @@
     <string name="fox_missing_permissions">Sistem belum memberikan semua izin yang dibutuhkan Quickstep. Periksa integrasi ROM.</string>
     <string name="fox_missing_system_ui">Foxlauncher sudah dipilih untuk Recents. Koneksi SystemUI belum terdeteksi. Pertahankan launcher bawaan.</string>
     <string name="fox_missing_input">Penerima gestur layar utama belum terdeteksi. Buka Home Foxlauncher, lalu periksa lagi.</string>
-    <string name="fox_gesture_blocked">SystemUI sedang membatasi Home, Recents, atau navigasi gestur. Buka kunci layar, tutup panel sistem, lalu periksa lagi.</string>
+    <string name="fox_gesture_blocked">Navigasi dibatasi. Periksa kunci layar, panel sistem, atau penyematan aplikasi, lalu coba lagi.</string>
     <string name="fox_separate_overview">Quickstep masih memakai tampilan Recents terpisah. Periksa pilihan Home dan Recents.</string>
     <string name="fox_connected">SystemUI tersambung. Uji kedua gestur dari dalam aplikasi.</string>
     <string name="fox_status_unknown">Status navigasi tidak tersedia. Pertahankan launcher bawaan.</string>

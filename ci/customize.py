@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 
 UPSTREAM = '1ca9f981d8a37955118801e244d944262ae44274'
@@ -92,13 +93,37 @@ def quickstep():
     add(FOX / 'BottomNavigationStatus.kt', destinations / 'BottomNavigationStatus.kt')
     change(destinations / 'GesturePreferences.kt',
            ('        PreferenceGroup {', '        BottomNavigationStatus()\n        PreferenceGroup {'))
+    # Settings re-reads the framework resource; the running Quickstep uses its startup value.
+    change(SRC / 'LawnchairApp.kt',
+           ('    private fun checkRecentsComponent(): Boolean {',
+            '    internal fun configuredRecents(): ComponentName? {'),
+           ('''        if (resId == 0) {
+            Log.d(TAG, "config_recentsComponentName not found, disabling recents")
+            return false
+        }
+
+        val recentsComponent = ComponentName.unflattenFromString(resources.getString(resId))''',
+            '''        return if (resId == 0) null else ComponentName.unflattenFromString(resources.getString(resId))
+    }
+
+    private fun checkRecentsComponent(): Boolean {
+        val recentsComponent = configuredRecents()'''))
     # Read the existing connection on demand; never bind a second service from Settings.
     java = ROOT / 'quickstep/src/com/android'
     change(java / 'quickstep/TouchInteractionService.java',
+           ('        private final WeakReference<TouchInteractionService> mTis;',
+            '        private final WeakReference<TouchInteractionService> mTis;\n'
+            '        private boolean mSystemUiInitialized;'),
+           ('                tis.initInputMonitor("TISBinder#onInitialize()");',
+            '                tis.initInputMonitor("TISBinder#onInitialize()");\n'
+            '                mSystemUiInitialized = proxy != null;'),
+           ('                executeForTaskbarManager(TaskbarManager::destroy);',
+            '                mSystemUiInitialized = false;\n'
+            '                executeForTaskbarManager(TaskbarManager::destroy);'),
            ('        @VisibleForTesting\n        public void injectFakeTrackpadForTesting()',
             '''        public boolean hasBottomGestureInput() {
             TouchInteractionService tis = mTis.get();
-            return tis != null && tis.getInputMonitorCompat(DEFAULT_DISPLAY) != null
+            return mSystemUiInitialized && tis != null && tis.getInputMonitorCompat(DEFAULT_DISPLAY) != null
                     && tis.getInputEventReceiver(DEFAULT_DISPLAY) != null;
         }
 
@@ -158,6 +183,15 @@ def check_gestures():
                 raise ValueError(f'{path}: review gesture handling: {branch}')
 
 
+def gesture_test_source(source):
+    start = '    private GestureEndTarget calculateEndTarget('
+    end = '    private boolean isScrollingToNewTask()'
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise ValueError('Review Quickstep decision methods')
+    methods = source[source.index(start):source.index(end, source.index(start))]
+    return Path('ci/GestureCases.java.in').read_text().replace('// QUICKSTEP_METHODS', methods)
+
+
 if __name__ == '__main__':
     if os.environ.get('GITHUB_ACTIONS') != 'true':
         raise SystemExit('Use the manual GitHub Actions workflow')
@@ -167,3 +201,8 @@ if __name__ == '__main__':
     quickstep()
     defaults()
     check_gestures()
+    with tempfile.TemporaryDirectory() as directory:
+        test = Path(directory) / 'GestureCases.java'
+        handler = ROOT / 'quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java'
+        test.write_text(gesture_test_source(handler.read_text()))
+        subprocess.run(['java', '-ea', test], check=True)

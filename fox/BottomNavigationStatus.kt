@@ -1,6 +1,7 @@
 package app.lawnchair.ui.preferences.destinations
 
 import android.app.role.RoleManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -21,6 +22,7 @@ import com.android.launcher3.R
 import com.android.launcher3.util.DisplayController
 import com.android.launcher3.util.NavigationMode
 import com.android.quickstep.OverviewComponentObserver
+import com.android.quickstep.RecentsActivity
 import com.android.quickstep.RecentsAnimationDeviceState
 import com.android.quickstep.SystemUiProxy
 
@@ -34,25 +36,31 @@ internal fun BottomNavigationStatus() {
     ) {
         ClickablePreference(
             label = stringResource(R.string.fox_check_navigation),
-            subtitle = stringResource(status),
+            subtitle = stringResource(status.message) + (status.provider?.let {
+                "\n" + stringResource(R.string.fox_recents_provider, it)
+            } ?: ""),
             onClick = { status = navigationStatus(context) },
         )
     }
 }
 
-private fun navigationStatus(context: Context): Int {
+private data class NavigationStatus(val message: Int, val provider: String? = null)
+
+private fun navigationStatus(context: Context): NavigationStatus {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
         Build.VERSION.SDK_INT !in BuildConfig.QUICKSTEP_MIN_SDK..BuildConfig.QUICKSTEP_MAX_SDK
     ) {
-        return R.string.fox_unsupported_sdk
+        return NavigationStatus(R.string.fox_unsupported_sdk)
     }
     return try {
-        when {
+        val recents = LawnchairApp.instance.configuredRecents()
+        val message = when {
             context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_HOME) != true ->
                 R.string.fox_missing_home
             DisplayController.getNavigationMode(context) != NavigationMode.NO_BUTTON ->
                 R.string.fox_missing_gestures
-            !LawnchairApp.isRecentsEnabled -> R.string.fox_missing_recents
+            recents != ComponentName(context, RecentsActivity::class.java) -> R.string.fox_missing_recents
+            !LawnchairApp.isRecentsEnabled -> R.string.fox_recents_changed
             context.applicationInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 ->
                 R.string.fox_missing_system_app
             listOf("MONITOR_INPUT", "START_TASKS_FROM_RECENTS", "CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS", "MANAGE_ACTIVITY_TASKS")
@@ -62,9 +70,9 @@ private fun navigationStatus(context: Context): Int {
             LawnchairApp.launcher?.hasBottomGestureInput() != true -> R.string.fox_missing_input
             else -> {
                 val state = RecentsAnimationDeviceState.REPOSITORY_INSTANCE.get(context).get(Display.DEFAULT_DISPLAY)
-                    ?: return R.string.fox_status_unknown
                 when {
-                    state.isHomeDisabled || state.isOverviewDisabled || !state.canStartSystemGesture() ->
+                    state == null -> R.string.fox_status_unknown
+                    state.isScreenPinningActive || state.isHomeDisabled || state.isOverviewDisabled || !state.canStartSystemGesture() ->
                         R.string.fox_gesture_blocked
                     !OverviewComponentObserver.INSTANCE.get(context).isHomeAndOverviewSame ->
                         R.string.fox_separate_overview
@@ -72,7 +80,8 @@ private fun navigationStatus(context: Context): Int {
                 }
             }
         }
+        NavigationStatus(message, recents?.packageName)
     } catch (_: RuntimeException) {
-        R.string.fox_status_unknown
+        NavigationStatus(R.string.fox_status_unknown)
     }
 }
