@@ -17,6 +17,7 @@ Tag `v16.0.0-beta1.0` menunjuk ke `e4b8835`, revisi berbeda.
 
 Varian yang dideklarasikan: `lawn` × `withQuickstep` × `github`, `play`,
 `nightly` × `debug`, `release`. CI Foxlauncher menguji satu kombinasi:
+`lawnWithQuickstepGithubRelease` di `foxlauncher/classic`. Build #6 memakai
 `lawnWithQuickstepGithubDebug`. Untuk runner tanpa cache, Gradle berukuran
 135,1 MB dan Build Tools Linux 66,1 MB. Estimasi awal dependensi Gradle
 300–800 MB belum diukur. Total juga bergantung pada platform, JDK, checkout
@@ -37,7 +38,8 @@ dan cache runner. Tidak ada kebutuhan SDK atau distribusi Gradle di host lokal.
 - **Gestur.** `LawnchairLauncher.kt` memasang `VerticalSwipeTouchController`.
   `gestures/GestureController.kt` membaca handler dari `PreferenceManager2`
   untuk double tap, swipe vertikal satu/dua jari, Home dan Back. Aksi bawaan
-  swipe atas `OpenAppDrawer` perlu dialihkan ketika mode klasik diaktifkan.
+  swipe atas di Classic adalah `OpenAppSearch`. Aksi tersimpan `OpenAppDrawer`
+  juga membuka pencarian.
   Uji geser halaman, long press, widget dan Back sistem untuk mendeteksi konflik.
 - **Halaman.** Pertahankan `Workspace`, `LauncherModel`, `AllAppsList` dan
   `ModelWriter`. `AddWorkspaceItemsTask` memeriksa duplikat per pengguna dan
@@ -54,6 +56,7 @@ dan cache runner. Tidak ada kebutuhan SDK atau distribusi Gradle di host lokal.
 Pertahankan `main` sebagai acuan CI yang bisa dikembalikan. Buat branch
 pengembangan dari commit yang sudah lolos, lalu tinjau selisih upstream,
 gitlink, wrapper, varian, lisensi dan manifest. Ubah pin di workflow melalui
-commit terpisah dan jalankan ulang build manual. Simpan perubahan aplikasi
-per fitur setelah audit. Tidak perlu menyalin riwayat upstream ke host lokal
-atau melakukan force-push. Belum ada rebase atau perubahan aplikasi pada tahap ini.
+commit terpisah, cocokkan `UPSTREAM` di `ci/customize.py` dan jalankan ulang
+build manual. Tinjau pengaturan ARM64, bahasa Inggris/Indonesia, DEX tanpa
+kompresi, R8 serta `versionCode`. Cocokkan izin manifest akhir dengan
+`xos/privapp-permissions-foxlauncher.xml` dan daftar API 36 di `ci/verify.py`.

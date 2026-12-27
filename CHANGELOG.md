@@ -1,5 +1,15 @@
 # Riwayat perubahan
 
+## 27 Desember 2026 · Classic
+
+- Mengarahkan usapan ke atas di Home ke pencarian dan menjaga gestur tepi bawah
+  untuk sistem. Menambahkan pemeriksaan koneksi Quickstep di pengaturan Gestur.
+- Mengisi Home baru dari model aplikasi dan menyediakan pemulihan ikon manual.
+- Beralih ke varian release ARM64 dengan R8, penyusutan resource, bahasa Inggris
+  dan Indonesia, serta perbandingan sertifikat terhadap build #6.
+- Menyiapkan APK dan kebijakan izin `system_ext` untuk produk uji Android 16.
+  Integrasi SystemUI vendor dan rollback masih memerlukan uji perangkat.
+
 ## 25 Desember 2026
 
 - Menambahkan workflow manual GitHub Actions dengan sumber Lawnchair `1ca9f98`

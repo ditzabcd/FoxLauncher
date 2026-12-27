@@ -1,5 +1,7 @@
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,7 +11,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import customize
-from verify import PACKAGE, RECENTS, check_manifest, stage_prebuilt
+from verify import PACKAGE, POLICY, RECENTS, check_manifest, compare_signers, stage_prebuilt
 
 
 class Preflight(unittest.TestCase):
@@ -21,8 +23,8 @@ class Preflight(unittest.TestCase):
             '.github/workflows/build.yml',
         ]))
         self.assertEqual(list(workflow['on']), ['workflow_dispatch'])
-        self.assertEqual(workflow['permissions'], {'contents': 'read'})
-        job = workflow['jobs']['debug']
+        self.assertEqual(workflow['permissions'], {'contents': 'read', 'actions': 'read'})
+        job = workflow['jobs']['classic']
         self.assertEqual(job['runs-on'], 'ubuntu-latest')
         steps = job['steps']
         for step in steps:
@@ -42,19 +44,73 @@ class Preflight(unittest.TestCase):
         self.assertLess(runs.index('python3 -B ci/customize.py'), steps.index(build))
         self.assertLess(steps.index(build), runs.index('python3 -B ci/verify.py'))
         self.assertEqual(build['working-directory'], source['path'])
-        self.assertIn(':assembleLawnWithQuickstepGithubDebug', build['run'].split())
+        self.assertIn(':assembleLawnWithQuickstepGithubRelease', build['run'].split())
         self.assertIn('--no-scan', build['run'].split())
+        reference = next(r for r in runs if r and 'gh run download' in r)
+        self.assertIn('gh run download 51941470026', reference)
+        self.assertIn('Foxlauncher-quickstep-debug-6', reference)
+        self.assertIn('87709239ccc7651d1666aadbdd75d17521ab4dfc50a19c3a46989fc7c04e3344', reference)
+        self.assertIn('sha256sum --check', reference)
+        self.assertLess(runs.index(reference), steps.index(build))
+        self.assertEqual(steps[runs.index('python3 -B ci/verify.py')]['id'], 'verify')
         upload = steps[-1]['with']
+        self.assertIn('${{ steps.verify.outputs.compatibility }}', upload['name'])
         self.assertEqual(upload['if-no-files-found'], 'error')
         self.assertEqual(upload['path'], 'bundle/')
 
+    def test_classic_build(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)):
+            gradle = Path(tmp) / 'build.gradle'
+            gradle.write_text('''        versionCode 16_00_02_01_00
+        generateLocaleConfig true
+    packagingOptions.resources.excludes += []
+            applicationIdSuffix ".debug"
+            resValue("string", "derived_app_name", "Lawnchair (Debug)")
+            resValue("string", "derived_app_name", "Lawnchair")
+            minifyEnabled true
+            shrinkResources true
+            applicationId 'app.lawnchair'
+            resValue("string", "launcher_component", "${applicationId}/launcher")
+            output.outputFileName.set("Lawnchair.release.apk")
+    debugImplementation libs.leakcanary.android
+    debugImplementation libs.leakcanary.androidstudio
+''')
+            customize.classic_build()
+            text = gradle.read_text()
+            for token in (f"applicationId '{PACKAGE}'", 'ndk.abiFilters.add("arm64-v8a")',
+                          'versionCode(16_00_02_01_00 + ciRunNumber.toInteger())', 'localeFilters',
+                          'packaging.dex.useLegacyPackaging = false', 'minifyEnabled true', 'shrinkResources true'):
+                self.assertIn(token, text)
+            self.assertNotIn('applicationIdSuffix', text)
+            self.assertNotIn('leakcanary', text)
+
+    def test_signer_comparison(self):
+        cert = 'Signer #1 certificate SHA-256 digest: ' + 'a' * 64 + '\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'output'
+            candidate = Path(tmp) / 'FoxlauncherClassic.apk'
+            for digest, status in [('A', 'same-signer-as-6'), ('b', 'different-signer-from-6')]:
+                output.write_text('')
+                with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch('sys.stdout', new_callable=io.StringIO), \
+                        patch('subprocess.check_output', side_effect=[cert, cert.replace('a' * 64, digest * 64)]) as verify:
+                    compare_signers('apksigner', 'reference.apk', candidate)
+                    self.assertEqual(verify.call_args_list[1].args[0], ['apksigner', 'verify', '--print-certs', candidate])
+                self.assertEqual(output.read_text(), f'compatibility={status}\n')
+                self.assertIn(status, (Path(tmp) / 'signing.txt').read_text())
+            for invalid in ['', cert * 2, 'Signer #1 public key SHA-256 digest: ' + 'a' * 64]:
+                with patch('subprocess.check_output', side_effect=[cert, invalid]), self.assertRaises(ValueError):
+                    compare_signers('apksigner', 'reference.apk', candidate)
+
     def test_home_and_quickstep(self):
         xml = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="com.ditz.foxlauncher.debug">
+          package="com.ditz.foxlauncher.debug" android:versionCode="1600020107">
           <uses-permission android:name="android.permission.MONITOR_INPUT"/>
-          <uses-permission android:name="android.permission.START_TASKS_FROM_RECENTS"/>
-          <uses-permission android:name="android.permission.CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS"/>
+          <uses-permission android:name="android.permission.INTERNET"/>
+          <uses-permission-sdk-23 android:name="android.permission.WAKE_LOCK"/>
+          <uses-permission android:name="com.ditz.foxlauncher.debug.permission.READ_SETTINGS"/>
           <uses-permission android:name="android.permission.MANAGE_ACTIVITY_TASKS"/>
+          <uses-permission android:name="android.permission.STATUS_BAR_SERVICE"/>
+          <!-- privileged -->
           <application android:name="app.lawnchair.LawnchairApp">
           <activity android:name="app.lawnchair.LawnchairLauncher" android:exported="true">
           <intent-filter><action android:name="android.intent.action.MAIN"/>
@@ -76,8 +132,17 @@ class Preflight(unittest.TestCase):
           <meta-data android:name="xyz.paphonb.quickstepswitcher.maxSdk" android:value="37"/>
           <provider android:authorities="com.ditz.foxlauncher.debug.settings"/>
           </application></manifest>'''
-        check_manifest(xml)
+        policy = ET.parse(Path('xos') / POLICY).find('privapp-permissions')
+        xml = xml.replace('<!-- privileged -->', ''.join(f'<uses-permission android:name="{p.get("name")}"/>' for p in policy))
+        check_manifest(xml, 7)
+        for tag in ('uses-permission', 'uses-permission-sdk-23', 'uses-permission-sdk-m'):
+            extra = f'<{tag} android:name="android.permission.READ_LOGS" android:maxSdkVersion="36"/>'
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'READ_LOGS'):
+                check_manifest(xml.replace('<application ', extra + '<application '), 7)
+            check_manifest(xml.replace('<application ', extra.replace('36', '35') + '<application '), 7)
         for old, new in [('.debug', ''), ('true', 'false'),
+                         ('MONITOR_INPUT"', 'MONITOR_INPUT" android:maxSdkVersion="35"'),
+                         ('1600020107', '1600020100'), ('<application ', '<application android:debuggable="true" '),
                          ('<category ', '</intent-filter><intent-filter><category '),
                          ('SECONDARY_HOME', 'HOME'), ('SecondaryDisplayLauncher', 'OtherLauncher'),
                          ('SecondaryDisplayLauncher" android:exported="true', 'SecondaryDisplayLauncher" android:exported="false'),
@@ -89,7 +154,8 @@ class Preflight(unittest.TestCase):
                          ('MONITOR_INPUT', 'OTHER'), ('START_TASKS_FROM_RECENTS', 'OTHER'),
                          ('CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS', 'OTHER'),
                          ('MANAGE_ACTIVITY_TASKS', 'OTHER'),
-                         ('STATUS_BAR_SERVICE', 'STATUS_BAR'), ('QUICKSTEP_SERVICE', 'OTHER'),
+                         ('STATUS_BAR_SERVICE', 'STATUS_BAR'), ('android:permission=', 'android:other='),
+                         ('QUICKSTEP_SERVICE', 'OTHER'),
                          ('35', '0'), ('37', '100000'), ('maxSdk', 'missing'),
                          ('</service>', '''</service><service android:name="other"><intent-filter>
                           <action android:name="android.intent.action.QUICKSTEP_SERVICE"/></intent-filter></service>'''),
@@ -97,37 +163,58 @@ class Preflight(unittest.TestCase):
                          ('com.ditz.foxlauncher.debug.settings', 'com.transsion.launcher3'),
                          ('.debug.settings', '.debug.settings;com.ditz.foxlauncher.debug.settings')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
-                check_manifest(xml.replace(old, new, 1))
+                check_manifest(xml.replace(old, new, 1), 7)
 
     def test_rom_target(self):
         resources = ET.parse('xos/overlay/frameworks/base/core/res/res/values/fox_recents.xml').getroot()
         self.assertEqual([(e.get('name'), e.text) for e in resources],
                          [('config_recentsComponentName', f'{PACKAGE}/{RECENTS}'),
                           ('config_secondaryHomePackage', PACKAGE)])
+        root = ET.parse(Path('xos') / POLICY).getroot()
+        self.assertEqual(root.tag, 'permissions')
+        policy, = root
+        self.assertEqual((policy.tag, policy.get('package')), ('privapp-permissions', PACKAGE))
+        grants = ('ALLOW_SLIPPERY_TOUCHES BIND_APPWIDGET BROADCAST_CLOSE_SYSTEM_DIALOGS '
+                  'CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS START_TASKS_FROM_RECENTS STATUS_BAR STOP_APP_SWITCHES')
+        denials = ('ACCESS_CONTEXTUAL_SEARCH ACCESS_HIDDEN_PROFILES_FULL FORCE_STOP_PACKAGES '
+                   'INTERACT_ACROSS_USERS MANAGE_USERS PACKAGE_USAGE_STATS WRITE_SECURE_SETTINGS')
+        self.assertCountEqual([(p.tag, p.get('name')) for p in policy],
+                              [(tag, 'android.permission.' + name) for tag, names in
+                               [('permission', grants), ('deny-permission', denials)] for name in names.split()])
 
     def test_prebuilt_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
-            source, out = Path(tmp) / 'debug.apk', Path(tmp) / 'bundle'
-            for compression in (ZIP_DEFLATED, ZIP_STORED):
-                with ZipFile(source, 'w', compression) as archive:
-                    archive.writestr('lib/arm64-v8a/libtest.so', b'fixture')
-                if compression == ZIP_DEFLATED:
-                    with self.assertRaisesRegex(ValueError, 'Compressed native'):
-                        stage_prebuilt(source, out)
-                    self.assertFalse(out.exists())
-                else:
+            source, out = Path(tmp) / 'release.apk', Path(tmp) / 'bundle'
+            lib = 'lib/arm64-v8a/libtest.so'
+            for files, reason in [({'classes.dex': ZIP_STORED}, 'Missing ARM64'),
+                                  ({lib: ZIP_STORED}, 'Missing classes.dex'),
+                                  ({'classes.dex': ZIP_STORED, lib: ZIP_DEFLATED}, 'Compressed native'),
+                                  ({'classes.dex': ZIP_STORED, lib: ZIP_STORED, 'classes2.dex': ZIP_DEFLATED}, 'Compressed DEX'),
+                                  ({'classes.dex': ZIP_STORED, lib: ZIP_STORED, 'lib/x86/test.so': ZIP_STORED}, 'Unexpected ABI')]:
+                with ZipFile(source, 'w') as archive:
+                    for name, compression in files.items():
+                        archive.writestr(name, b'fixture', compression)
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                     stage_prebuilt(source, out)
+                self.assertFalse(out.exists())
+            with ZipFile(source, 'w') as archive:
+                archive.writestr('classes.dex', b'fixture')
+                archive.writestr(lib, b'fixture')
+            stage_prebuilt(source, out)
             bp = (out / 'Android.bp').read_text()
-            for field in ('name: "FoxlauncherDebug"', 'apk: "FoxlauncherDebug.apk"',
-                          'preprocessed: true', 'system_ext_specific: true'):
+            for field in ('name: "FoxlauncherClassic"', 'apk: "FoxlauncherClassic.apk"',
+                          'preprocessed: true', 'privileged: true', f'required: ["{POLICY}"]',
+                          f'name: "{POLICY}"', f'src: "{POLICY}"', 'sub_dir: "permissions"'):
                 self.assertIn(field, bp)
+            self.assertEqual(bp.count('system_ext_specific: true'), 2)
+            self.assertEqual((out / POLICY).read_bytes(), (Path('xos') / POLICY).read_bytes())
             product = (out / 'product.mk').read_text()
-            self.assertIn('PRODUCT_PACKAGES += FoxlauncherDebug', product)
+            self.assertIn('PRODUCT_PACKAGES += FoxlauncherClassic', product)
             self.assertIn('PRODUCT_PACKAGE_OVERLAYS += $(call my-dir)/overlay', product)
             self.assertTrue((out / 'overlay/frameworks/base/core/res/res/values/fox_recents.xml').is_file())
-            self.assertEqual((out / 'FoxlauncherDebug.apk').read_bytes(), source.read_bytes())
-            self.assertEqual((out / 'FoxlauncherDebug.apk.sha256').read_text(),
-                             hashlib.sha256(source.read_bytes()).hexdigest() + '  FoxlauncherDebug.apk\n')
+            self.assertEqual((out / 'FoxlauncherClassic.apk').read_bytes(), source.read_bytes())
+            self.assertEqual((out / 'FoxlauncherClassic.apk.sha256').read_text(),
+                             hashlib.sha256(source.read_bytes()).hexdigest() + '  FoxlauncherClassic.apk\n')
 
     def test_secondary_home(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)), \

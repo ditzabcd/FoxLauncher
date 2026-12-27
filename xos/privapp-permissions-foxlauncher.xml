@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="com.ditz.foxlauncher.debug">
+        <permission name="android.permission.ALLOW_SLIPPERY_TOUCHES" />
+        <permission name="android.permission.BIND_APPWIDGET" />
+        <permission name="android.permission.BROADCAST_CLOSE_SYSTEM_DIALOGS" />
+        <permission name="android.permission.CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS" />
+        <permission name="android.permission.START_TASKS_FROM_RECENTS" />
+        <permission name="android.permission.STATUS_BAR" />
+        <permission name="android.permission.STOP_APP_SWITCHES" />
+        <!-- No privileged access for optional actions, private profiles or usage data. -->
+        <deny-permission name="android.permission.ACCESS_CONTEXTUAL_SEARCH" />
+        <deny-permission name="android.permission.ACCESS_HIDDEN_PROFILES_FULL" />
+        <deny-permission name="android.permission.FORCE_STOP_PACKAGES" />
+        <deny-permission name="android.permission.INTERACT_ACROSS_USERS" />
+        <deny-permission name="android.permission.MANAGE_USERS" />
+        <deny-permission name="android.permission.PACKAGE_USAGE_STATS" />
+        <deny-permission name="android.permission.WRITE_SECURE_SETTINGS" />
+    </privapp-permissions>
+</permissions>

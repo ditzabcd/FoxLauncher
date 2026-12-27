@@ -51,17 +51,31 @@ def brand_strings(xml):
                   rename, xml, flags=re.S)
 
 
-def identity():
-    change(ROOT / 'build.gradle',
-           ("applicationId 'app.lawnchair'", "applicationId 'com.ditz.foxlauncher'"),
+def classic_build():
+    gradle = ROOT / 'build.gradle'
+    if not all(flag in gradle.read_text() for flag in ('minifyEnabled true', 'shrinkResources true')):
+        raise ValueError('Review upstream release shrinking')
+    change(gradle,
+           ("applicationId 'app.lawnchair'", "applicationId 'com.ditz.foxlauncher.debug'"),
+           ('            applicationIdSuffix ".debug"\n', ''),
+           ('        versionCode 16_00_02_01_00',
+            '        versionCode(16_00_02_01_00 + ciRunNumber.toInteger())\n'
+            '        ndk.abiFilters.add("arm64-v8a")'),
+           ('        generateLocaleConfig true',
+            '        generateLocaleConfig true\n        localeFilters.addAll(["en", "in", "id"])'),
+           ('    packagingOptions.resources.excludes += [',
+            '    packaging.dex.useLegacyPackaging = false\n'
+            '    packagingOptions.resources.excludes += ['),
            ('"derived_app_name", "Lawnchair (Debug)"', '"derived_app_name", "Foxlauncher"'),
            ('"derived_app_name", "Lawnchair"', '"derived_app_name", "Foxlauncher"'),
-           ('            applicationIdSuffix ".debug"',
-            '            applicationIdSuffix ".debug"\n'
-            '            resValue("string", "launcher_component", "com.ditz.foxlauncher.debug/app.lawnchair.LawnchairLauncher")'),
+           ('            resValue("string", "launcher_component",',
+            '            if (applicationId != null) resValue("string", "launcher_component",'),
            ('output.outputFileName.set("Lawnchair.', 'output.outputFileName.set("Foxlauncher.'),
            ('    debugImplementation libs.leakcanary.android\n', ''),
            ('    debugImplementation libs.leakcanary.androidstudio\n', ''))
+
+
+def identity():
     for manifest in ('AndroidManifest-common.xml', 'quickstep/AndroidManifest.xml',
                      'quickstep/AndroidManifest-launcher.xml'):
         change(ROOT / manifest, ('android:icon="@drawable/ic_launcher_home"',
@@ -455,6 +469,7 @@ if __name__ == '__main__':
         raise SystemExit('Use the manual GitHub Actions workflow')
     if subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip() != UPSTREAM:
         raise SystemExit('Unexpected Lawnchair commit')
+    classic_build()
     identity()
     quickstep()
     secondary_home()

@@ -1,7 +1,16 @@
 // Prebuilt for an isolated test product only. Keep the verified APK signature.
 android_app_import {
-    name: "FoxlauncherDebug",
-    apk: "FoxlauncherDebug.apk",
+    name: "FoxlauncherClassic",
+    apk: "FoxlauncherClassic.apk",
     system_ext_specific: true,
     preprocessed: true,
+    privileged: true,
+    required: ["privapp-permissions-foxlauncher.xml"],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-foxlauncher.xml",
+    src: "privapp-permissions-foxlauncher.xml",
+    sub_dir: "permissions",
+    system_ext_specific: true,
 }
