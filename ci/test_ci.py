@@ -93,21 +93,29 @@ class Preflight(unittest.TestCase):
             self.assertNotIn('leakcanary', text)
 
     def test_signer_comparison(self):
-        cert = 'Signer #1 certificate SHA-256 digest: ' + 'a' * 64 + '\n'
+        pem = '-----BEGIN CERTIFICATE-----\nYWJj\nZA==\n-----END CERTIFICATE-----\n'
+        reference = 'V3.0 Signer (minSdkVersion=28, maxSdkVersion=2147483647): certificate DN: CN=Test\n' + pem
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'output'
             candidate = Path(tmp) / 'FoxlauncherClassic.apk'
-            for digest, status in [('A', 'same-signer-as-6'), ('b', 'different-signer-from-6')]:
+            for cert, status in [(pem, 'same-signer-as-6'), (pem.replace('ZA==', 'ZQ=='), 'different-signer-from-6')]:
                 output.write_text('')
+                report = 'Signer #1 certificate DN: CN=Test\n' + cert
                 with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch('sys.stdout', new_callable=io.StringIO), \
-                        patch('subprocess.check_output', side_effect=[cert, cert.replace('a' * 64, digest * 64)]) as verify:
+                        patch('subprocess.check_output', side_effect=[reference, report]) as verify:
                     compare_signers('apksigner', 'reference.apk', candidate)
-                    self.assertEqual(verify.call_args_list[1].args[0], ['apksigner', 'verify', '--print-certs', candidate])
+                    self.assertEqual(verify.call_args_list[1].args[0], ['apksigner', 'verify', '--print-certs-pem', candidate])
                 self.assertEqual(output.read_text(), f'compatibility={status}\n')
-                self.assertIn(status, (Path(tmp) / 'signing.txt').read_text())
-            for invalid in ['', cert * 2, 'Signer #1 public key SHA-256 digest: ' + 'a' * 64]:
-                with patch('subprocess.check_output', side_effect=[cert, invalid]), self.assertRaises(ValueError):
+                signing = (Path(tmp) / 'signing.txt').read_text()
+                self.assertIn(hashlib.sha256(b'abcd').hexdigest(), signing)
+                self.assertIn(status, signing)
+            for invalid in ['', pem * 2, pem + '-----BEGIN CERTIFICATE-----', pem.replace('YWJj\nZA==', ''),
+                            pem.replace('ZA==', 'Z'), pem.replace('CERTIFICATE', 'PUBLIC KEY')]:
+                with patch('subprocess.check_output', side_effect=[reference, invalid]), self.assertRaises(ValueError):
                     compare_signers('apksigner', 'reference.apk', candidate)
+            with patch('subprocess.check_output', side_effect=subprocess.CalledProcessError(1, 'apksigner')), \
+                    self.assertRaises(subprocess.CalledProcessError):
+                compare_signers('apksigner', 'reference.apk', candidate)
 
     def test_home_and_quickstep(self):
         xml = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android"

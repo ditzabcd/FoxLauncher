@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import os
 from pathlib import Path
@@ -100,11 +101,16 @@ def check_manifest(xml, run_number):
 
 
 def signer(apksigner, apk):
-    report = subprocess.check_output([apksigner, 'verify', '--print-certs', apk], text=True)
-    certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$', report, re.M)
-    if len(certs) != 1:
+    # Build Tools uses different signer labels across APK signature schemes.
+    report = subprocess.check_output([apksigner, 'verify', '--print-certs-pem', apk], text=True)
+    begin, end = '-----BEGIN CERTIFICATE-----', '-----END CERTIFICATE-----'
+    if report.count(begin) != 1 or report.count(end) != 1:
         raise ValueError(f'Expected one signing certificate for {apk}')
-    return certs[0].lower()
+    payload, marker, _ = report.partition(begin)[2].partition(end)
+    if not marker or not payload.strip():
+        raise ValueError(f'Invalid signing certificate for {apk}')
+    der = base64.b64decode(payload.replace('\n', ''), validate=True)
+    return hashlib.sha256(der).hexdigest()
 
 
 def compare_signers(apksigner, reference, candidate):

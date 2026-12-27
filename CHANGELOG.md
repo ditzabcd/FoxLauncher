@@ -9,6 +9,8 @@
   dan Indonesia, serta perbandingan sertifikat terhadap build #6.
 - Menghapus permintaan `CAPTURE_BLACKOUT_CONTENT` dari manifest WM Shell setelah
   verifikasi APK build #7 mendeteksinya. CI tetap menolak izin ini.
+- Memperbaiki pemeriksaan sertifikat yang menghentikan build #8. CI menghitung
+  SHA-256 dari satu sertifikat hasil `apksigner verify --print-certs-pem` per APK.
 - Menyiapkan APK dan kebijakan izin `system_ext` untuk produk uji Android 16.
   Integrasi SystemUI vendor dan rollback masih memerlukan uji perangkat.
 
