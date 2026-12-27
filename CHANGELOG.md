@@ -7,6 +7,8 @@
 - Mengisi Home baru dari model aplikasi dan menyediakan pemulihan ikon manual.
 - Beralih ke varian release ARM64 dengan R8, penyusutan resource, bahasa Inggris
   dan Indonesia, serta perbandingan sertifikat terhadap build #6.
+- Menghapus permintaan `CAPTURE_BLACKOUT_CONTENT` dari manifest WM Shell setelah
+  verifikasi APK build #7 mendeteksinya. CI tetap menolak izin ini.
 - Menyiapkan APK dan kebijakan izin `system_ext` untuk produk uji Android 16.
   Integrasi SystemUI vendor dan rollback masih memerlukan uji perangkat.
 

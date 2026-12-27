@@ -55,6 +55,9 @@ def classic_build():
     gradle = ROOT / 'build.gradle'
     if not all(flag in gradle.read_text() for flag in ('minifyEnabled true', 'shrinkResources true')):
         raise ValueError('Review upstream release shrinking')
+    # WM Shell contributes this request to the merged APK. Home and Recents don't need it.
+    change(ROOT / 'wmshell/AndroidManifest.xml',
+           ('    <uses-permission android:name="android.permission.CAPTURE_BLACKOUT_CONTENT" />\n', ''))
     change(gradle,
            ("applicationId 'app.lawnchair'", "applicationId 'com.ditz.foxlauncher.debug'"),
            ('            applicationIdSuffix ".debug"\n', ''),

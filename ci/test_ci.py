@@ -60,6 +60,12 @@ class Preflight(unittest.TestCase):
 
     def test_classic_build(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(customize, 'ROOT', Path(tmp)):
+            shell = Path(tmp) / 'wmshell/AndroidManifest.xml'
+            shell.parent.mkdir()
+            shell.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.CAPTURE_BLACKOUT_CONTENT" />
+    <uses-permission android:name="android.permission.READ_FRAME_BUFFER" />
+</manifest>''')
             gradle = Path(tmp) / 'build.gradle'
             gradle.write_text('''        versionCode 16_00_02_01_00
         generateLocaleConfig true
@@ -76,6 +82,8 @@ class Preflight(unittest.TestCase):
     debugImplementation libs.leakcanary.androidstudio
 ''')
             customize.classic_build()
+            self.assertEqual([p.get('{http://schemas.android.com/apk/res/android}name') for p in ET.parse(shell).getroot()],
+                             ['android.permission.READ_FRAME_BUFFER'])
             text = gradle.read_text()
             for token in (f"applicationId '{PACKAGE}'", 'ndk.abiFilters.add("arm64-v8a")',
                           'versionCode(16_00_02_01_00 + ciRunNumber.toInteger())', 'localeFilters',
@@ -135,6 +143,8 @@ class Preflight(unittest.TestCase):
         policy = ET.parse(Path('xos') / POLICY).find('privapp-permissions')
         xml = xml.replace('<!-- privileged -->', ''.join(f'<uses-permission android:name="{p.get("name")}"/>' for p in policy))
         check_manifest(xml, 7)
+        with self.assertRaisesRegex(ValueError, 'CAPTURE_BLACKOUT_CONTENT'):
+            check_manifest(xml.replace('android.permission.INTERNET', 'android.permission.CAPTURE_BLACKOUT_CONTENT'), 7)
         for tag in ('uses-permission', 'uses-permission-sdk-23', 'uses-permission-sdk-m'):
             extra = f'<{tag} android:name="android.permission.READ_LOGS" android:maxSdkVersion="36"/>'
             with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'READ_LOGS'):
