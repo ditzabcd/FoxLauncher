@@ -158,8 +158,10 @@ class Preflight(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'READ_LOGS'):
                 check_manifest(xml.replace('<application ', extra + '<application '), 7)
             check_manifest(xml.replace('<application ', extra.replace('36', '35') + '<application '), 7)
+        with self.assertRaisesRegex(ValueError, 'Missing SP09 permission declarations'):
+            check_manifest(xml.replace('android.permission.MONITOR_INPUT"',
+                                       'android.permission.MONITOR_INPUT" android:maxSdkVersion="35"'), 7)
         for old, new in [('.debug', ''), ('true', 'false'),
-                         ('MONITOR_INPUT"', 'MONITOR_INPUT" android:maxSdkVersion="35"'),
                          ('1600020107', '1600020100'), ('<application ', '<application android:debuggable="true" '),
                          ('<category ', '</intent-filter><intent-filter><category '),
                          ('SECONDARY_HOME', 'HOME'), ('SecondaryDisplayLauncher', 'OtherLauncher'),
@@ -172,7 +174,9 @@ class Preflight(unittest.TestCase):
                          ('MONITOR_INPUT', 'OTHER'), ('START_TASKS_FROM_RECENTS', 'OTHER'),
                          ('CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS', 'OTHER'),
                          ('MANAGE_ACTIVITY_TASKS', 'OTHER'),
-                         ('STATUS_BAR_SERVICE', 'STATUS_BAR'), ('android:permission=', 'android:other='),
+                         ('android:permission="android.permission.STATUS_BAR_SERVICE"',
+                          'android:permission="android.permission.STATUS_BAR"'),
+                         ('android:permission=', 'android:other='),
                          ('QUICKSTEP_SERVICE', 'OTHER'),
                          ('35', '0'), ('37', '100000'), ('maxSdk', 'missing'),
                          ('</service>', '''</service><service android:name="other"><intent-filter>
@@ -193,12 +197,24 @@ class Preflight(unittest.TestCase):
         policy, = root
         self.assertEqual((policy.tag, policy.get('package')), ('privapp-permissions', PACKAGE))
         grants = ('ALLOW_SLIPPERY_TOUCHES BIND_APPWIDGET BROADCAST_CLOSE_SYSTEM_DIALOGS '
-                  'CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS START_TASKS_FROM_RECENTS STATUS_BAR STOP_APP_SWITCHES')
+                  'CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS MANAGE_ACTIVITY_TASKS MONITOR_INPUT '
+                  'START_TASKS_FROM_RECENTS STATUS_BAR STATUS_BAR_SERVICE STOP_APP_SWITCHES')
         denials = ('ACCESS_CONTEXTUAL_SEARCH ACCESS_HIDDEN_PROFILES_FULL FORCE_STOP_PACKAGES '
                    'INTERACT_ACROSS_USERS MANAGE_USERS PACKAGE_USAGE_STATS WRITE_SECURE_SETTINGS')
         self.assertCountEqual([(p.tag, p.get('name')) for p in policy],
-                              [(tag, 'android.permission.' + name) for tag, names in
-                               [('permission', grants), ('deny-permission', denials)] for name in names.split()])
+                               [(tag, 'android.permission.' + name) for tag, names in
+                                [('permission', grants), ('deny-permission', denials)] for name in names.split()])
+        overlay = ET.parse(Path('xos') / 'recents-overlay/AndroidManifest.xml').getroot()
+        self.assertEqual(overlay.get('package'), 'com.ditz.foxlauncher.recents.overlay')
+        self.assertEqual(overlay.find('overlay').get('{http://schemas.android.com/apk/res/android}targetPackage'), 'android')
+        config = ET.parse(Path('xos') / 'overlay-config.xml').getroot().find('overlay')
+        self.assertEqual(config.get('package'), 'com.ditz.foxlauncher.recents.overlay')
+        self.assertEqual(config.get('enabled'), 'true')
+        self.assertEqual(config.get('mutable'), 'false')
+        values = ET.parse(Path('xos') / 'recents-overlay/res/values/config.xml').getroot()
+        self.assertEqual([(e.get('name'), e.text) for e in values],
+                         [('config_recentsComponentName', f'{PACKAGE}/{RECENTS}'),
+                          ('config_secondaryHomePackage', PACKAGE)])
 
     def test_prebuilt_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -222,14 +238,20 @@ class Preflight(unittest.TestCase):
             bp = (out / 'Android.bp').read_text()
             for field in ('name: "FoxlauncherClassic"', 'apk: "FoxlauncherClassic.apk"',
                           'preprocessed: true', 'privileged: true', f'required: ["{POLICY}"]',
+                          'name: "FoxlauncherRecentsOverlay"', 'runtime_resource_overlay',
+                          'system_ext_specific: true', 'manifest: "recents-overlay/AndroidManifest.xml"',
                           f'name: "{POLICY}"', f'src: "{POLICY}"', 'sub_dir: "permissions"'):
                 self.assertIn(field, bp)
-            self.assertEqual(bp.count('system_ext_specific: true'), 2)
+            self.assertEqual(bp.count('system_ext_specific: true'), 3)
             self.assertEqual((out / POLICY).read_bytes(), (Path('xos') / POLICY).read_bytes())
             product = (out / 'product.mk').read_text()
-            self.assertIn('PRODUCT_PACKAGES += FoxlauncherClassic', product)
+            self.assertIn('PRODUCT_PACKAGES += FoxlauncherClassic FoxlauncherRecentsOverlay', product)
             self.assertIn('PRODUCT_PACKAGE_OVERLAYS += $(call my-dir)/overlay', product)
+            self.assertIn('$(call my-dir)/overlay-config.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/config.xml', product)
             self.assertTrue((out / 'overlay/frameworks/base/core/res/res/values/fox_recents.xml').is_file())
+            self.assertTrue((out / 'recents-overlay/AndroidManifest.xml').is_file())
+            self.assertTrue((out / 'recents-overlay/res/values/config.xml').is_file())
+            self.assertEqual((out / 'overlay-config.xml').read_bytes(), (Path('xos') / 'overlay-config.xml').read_bytes())
             self.assertEqual((out / 'FoxlauncherClassic.apk').read_bytes(), source.read_bytes())
             self.assertEqual((out / 'FoxlauncherClassic.apk.sha256').read_text(),
                              hashlib.sha256(source.read_bytes()).hexdigest() + '  FoxlauncherClassic.apk\n')

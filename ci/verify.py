@@ -142,9 +142,10 @@ def stage_prebuilt(source, output):
         if not native:
             raise ValueError('Missing ARM64 native libraries')
     output.mkdir()
-    for name in ('Android.bp', 'product.mk', 'README.md', POLICY):
+    for name in ('Android.bp', 'product.mk', 'README.md', POLICY, 'overlay-config.xml'):
         shutil.copyfile(Path('xos') / name, output / name)
     shutil.copytree('xos/overlay', output / 'overlay')
+    shutil.copytree('xos/recents-overlay', output / 'recents-overlay')
     apk = output / APK
     shutil.copyfile(source, apk)
     with apk.open('rb') as stream:

@@ -8,6 +8,16 @@ android_app_import {
     required: ["privapp-permissions-foxlauncher.xml"],
 }
 
+// SystemUI reads framework resources through Resources.getSystem(). Keep this
+// overlay in system_ext so it outranks the XOS product/vendor overlay.
+runtime_resource_overlay {
+    name: "FoxlauncherRecentsOverlay",
+    resource_dirs: ["recents-overlay/res"],
+    manifest: "recents-overlay/AndroidManifest.xml",
+    sdk_version: "current",
+    system_ext_specific: true,
+}
+
 prebuilt_etc {
     name: "privapp-permissions-foxlauncher.xml",
     src: "privapp-permissions-foxlauncher.xml",
